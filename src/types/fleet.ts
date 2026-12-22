@@ -1,0 +1,209 @@
+export type AppSection =
+  | 'panoramica'
+  | 'veicoli'
+  | 'prenotazioni'
+  | 'storico'
+  | 'tagliandi'
+  | 'revisioni'
+  | 'assicurazioni'
+  | 'incidenti'
+  | 'dismessi'
+  | 'autisti';
+
+export type UserRole = 'ufficio' | 'autista';
+
+export type FuelType =
+  | 'Benzina'
+  | 'Diesel'
+  | 'Ibrida'
+  | 'Plug-in Hybrid'
+  | 'Elettrica'
+  | 'GPL'
+  | 'Metano';
+
+export type VehicleCategory =
+  | 'City Car'
+  | 'Berlina'
+  | 'Station Wagon'
+  | 'SUV'
+  | 'Furgone';
+
+export type VehicleStatus =
+  | 'disponibile'
+  | 'prenotato'
+  | 'in_uso'
+  | 'manutenzione'
+  | 'dismesso';
+
+export interface AciSourceLink {
+  url: string;
+  title?: string;
+}
+
+export interface AciCostInfo {
+  costoPerKm: number;
+  quotaFissaPerKm?: number;
+  quotaVariabilePerKm?: number;
+  voceAci: string;
+  annoTabella: number;
+  fasciaKm: number;
+  fonteTitolo: string;
+  fonteUrl?: string;
+  sources?: AciSourceLink[];
+  nota: string;
+  aggiornatoIl: string;
+}
+
+export interface Vehicle {
+  id: string;
+  targa: string;
+  marca: string;
+  modello: string;
+  allestimento?: string;
+  anno: number;
+  alimentazione: FuelType;
+  categoria: VehicleCategory;
+  cilindrata?: number;
+  potenzaCv?: number;
+  posti: number;
+  kmAttuali: number;
+  costoKmAci: number;
+  aciInfo?: AciCostInfo;
+  stato: VehicleStatus;
+  sede: string;
+  immagineUrl?: string;
+  note?: string;
+  dismissioneData?: string;
+  dismissioneMotivo?: string;
+  createdAt: string;
+}
+
+export interface Driver {
+  id: string;
+  nome: string;
+  cognome: string;
+  numeroPatente: string;
+  categoriaPatente: string;
+  scadenzaPatente: string;
+  cellulare: string;
+  email: string;
+  reparto: string;
+  note?: string;
+  createdAt: string;
+}
+
+export type BookingStatus = 'prenotata' | 'in_corso' | 'completata' | 'annullata';
+
+export type FuelLevel = '1/4' | '1/2' | '3/4' | 'Pieno' | 'Riserva';
+
+export interface Booking {
+  id: string;
+  vehicleId: string;
+  driverId: string;
+  dataInizio: string; // ISO datetime-local or YYYY-MM-DDTHH:mm
+  dataFine: string;
+  destinazione: string;
+  motivo: string;
+  stato: BookingStatus;
+  // Ritiro
+  dataRitiroEffettiva?: string;
+  kmRitiro?: number;
+  carburanteRitiro?: FuelLevel;
+  noteRitiro?: string;
+  fotoRitiroIds: string[];
+  // Consegna
+  dataConsegnaEffettiva?: string;
+  kmConsegna?: number;
+  carburanteConsegna?: FuelLevel;
+  noteConsegna?: string;
+  fotoConsegnaIds: string[];
+  // Segnalazione alla consegna
+  segnalazioneTesto?: string;
+  createdAt: string;
+}
+
+export type MaintenanceStatus = 'programmato' | 'completato';
+
+export interface MaintenanceRecord {
+  id: string;
+  vehicleId: string;
+  data: string; // YYYY-MM-DD
+  km: number;
+  prossimoKm?: number;
+  prossimaData?: string;
+  officina: string;
+  descrizione: string;
+  costo: number;
+  stato: MaintenanceStatus;
+  fatturaRef?: string;
+  note?: string;
+}
+
+export type InspectionOutcome = 'regolare' | 'ripetere' | 'sospeso' | 'in_attesa';
+
+export interface InspectionRecord {
+  id: string;
+  vehicleId: string;
+  dataEsecuzione: string;
+  dataScadenza: string;
+  centro: string;
+  esito: InspectionOutcome;
+  costo: number;
+  km: number;
+  note?: string;
+}
+
+export type InsuranceType = 'RCA' | 'RCA + Furto/Incendio' | 'Kasko Completa' | 'Mini Kasko';
+
+export interface InsuranceRecord {
+  id: string;
+  vehicleId: string;
+  compagnia: string;
+  numeroPolizza: string;
+  tipologia: InsuranceType;
+  dataInizio: string;
+  dataScadenza: string;
+  premioAnnuo: number;
+  massimale: string;
+  frazionamento: 'Annuale' | 'Semestrale' | 'Trimestrale';
+  note?: string;
+}
+
+export type IncidentType = 'incidente' | 'danno' | 'guasto' | 'segnalazione';
+export type IncidentSeverity = 'bassa' | 'media' | 'alta';
+export type IncidentStatus = 'aperta' | 'in_gestione' | 'chiusa';
+
+export interface IncidentRecord {
+  id: string;
+  vehicleId: string;
+  driverId?: string;
+  bookingId?: string;
+  data: string;
+  tipo: IncidentType;
+  gravita: IncidentSeverity;
+  luogo: string;
+  descrizione: string;
+  fotoIds: string[];
+  costoRiparazione?: number;
+  constatazioneAmichevole?: boolean;
+  stato: IncidentStatus;
+  noteUfficio?: string;
+}
+
+export interface PhotoRecord {
+  id: string;
+  dataUrl: string;
+  fileName: string;
+  caption?: string;
+  createdAt: string;
+}
+
+export interface FleetData {
+  vehicles: Vehicle[];
+  drivers: Driver[];
+  bookings: Booking[];
+  maintenance: MaintenanceRecord[];
+  inspections: InspectionRecord[];
+  insurances: InsuranceRecord[];
+  incidents: IncidentRecord[];
+}

@@ -1,0 +1,921 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Archive,
+  Download,
+  ExternalLink,
+  LayoutGrid,
+  List,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+} from 'lucide-react';
+import {
+  AciCostInfo,
+  FuelType,
+  UserRole,
+  Vehicle,
+  VehicleCategory,
+  VehicleStatus,
+} from '../../types/fleet';
+import {
+  createId,
+  downloadCsv,
+  formatAciRate,
+  formatDateTime,
+  formatKm,
+  todayISO,
+} from '../../lib/format';
+import {
+  EmptyState,
+  Field,
+  Modal,
+  StatusText,
+  StatusTone,
+  VehicleThumb,
+  btnPrimaryClass,
+  btnSecondaryClass,
+  inputClass,
+} from '../ui';
+import { AciLookupModal } from '../AciLookupModal';
+
+const FUEL_TYPES: FuelType[] = [
+  'Benzina',
+  'Diesel',
+  'Ibrida',
+  'Plug-in Hybrid',
+  'Elettrica',
+  'GPL',
+  'Metano',
+];
+
+const CATEGORIES: VehicleCategory[] = ['City Car', 'Berlina', 'Station Wagon', 'SUV', 'Furgone'];
+
+function statusMeta(stato: VehicleStatus): { label: string; tone: StatusTone } {
+  switch (stato) {
+    case 'disponibile':
+      return { label: 'Disponibile', tone: 'ok' };
+    case 'prenotato':
+      return { label: 'Prenotato', tone: 'info' };
+    case 'in_uso':
+      return { label: 'In uso', tone: 'warn' };
+    case 'manutenzione':
+      return { label: 'In officina', tone: 'danger' };
+    case 'dismesso':
+      return { label: 'Dismesso', tone: 'neutral' };
+  }
+}
+
+export function VehiclesView({
+  vehicles,
+  role,
+  onSaveVehicle,
+  onUpdateAci,
+  onDecommission,
+  onQuickBook,
+  openNewTrigger,
+  onConsumeNewTrigger,
+}: {
+  vehicles: Vehicle[];
+  role: UserRole;
+  onSaveVehicle: (vehicle: Vehicle) => void;
+  onUpdateAci: (vehicleId: string, costoKm: number, info?: AciCostInfo) => void;
+  onDecommission: (vehicleId: string, data: string, motivo: string) => void;
+  onQuickBook: (vehicleId: string) => void;
+  openNewTrigger?: boolean;
+  onConsumeNewTrigger?: () => void;
+}) {
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string>('tutti');
+  const [fuelFilter, setFuelFilter] = useState<string>('tutte');
+  const [viewMode, setViewMode] = useState<'tabella' | 'schede'>('tabella');
+
+  const [editing, setEditing] = useState<Vehicle | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [aciTarget, setAciTarget] = useState<Vehicle | null>(null);
+  const [decommTarget, setDecommTarget] = useState<Vehicle | null>(null);
+  const [decommDate, setDecommDate] = useState(todayISO());
+  const [decommReason, setDecommReason] = useState('Fine leasing / dismissione programmata');
+
+  const [batchLoading, setBatchLoading] = useState(false);
+  const [batchMessage, setBatchMessage] = useState<{ text: string; tone: 'ok' | 'danger' } | null>(null);
+
+  React.useEffect(() => {
+    if (openNewTrigger) {
+      setEditing(null);
+      setFormOpen(true);
+      onConsumeNewTrigger?.();
+    }
+  }, [openNewTrigger, onConsumeNewTrigger]);
+
+  const activeVehicles = useMemo(
+    () => vehicles.filter((v) => v.stato !== 'dismesso'),
+    [vehicles],
+  );
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return activeVehicles.filter((v) => {
+      if (statusFilter !== 'tutti' && v.stato !== statusFilter) return false;
+      if (fuelFilter !== 'tutte' && v.alimentazione !== fuelFilter) return false;
+      if (!q) return true;
+      return (
+        v.targa.toLowerCase().includes(q) ||
+        v.marca.toLowerCase().includes(q) ||
+        v.modello.toLowerCase().includes(q) ||
+        (v.allestimento || '').toLowerCase().includes(q) ||
+        v.sede.toLowerCase().includes(q)
+      );
+    });
+  }, [activeVehicles, search, statusFilter, fuelFilter]);
+
+  const avgAciCost = useMemo(() => {
+    const withRate = activeVehicles.filter((v) => v.costoKmAci > 0);
+    if (!withRate.length) return 0;
+    return withRate.reduce((acc, v) => acc + v.costoKmAci, 0) / withRate.length;
+  }, [activeVehicles]);
+
+  const handleBatchAciUpdate = async () => {
+    if (!filtered.length) return;
+    setBatchLoading(true);
+    setBatchMessage(null);
+    let updated = 0;
+    let firstError = '';
+    for (const v of filtered) {
+      try {
+        const resp = await fetch('/api/aci-cost', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            marca: v.marca,
+            modello: v.modello,
+            allestimento: v.allestimento,
+            alimentazione: v.alimentazione,
+            anno: v.anno,
+            kmAnnui: v.aciInfo?.fasciaKm || 15000,
+            cilindrata: v.cilindrata,
+            potenzaCv: v.potenzaCv,
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          throw new Error(data.error || 'Errore API ACI');
+        }
+        if (typeof data.costoPerKm === 'number' && data.costoPerKm > 0) {
+          onUpdateAci(v.id, data.costoPerKm, data as AciCostInfo);
+          updated += 1;
+        }
+      } catch (err) {
+        if (!firstError) {
+          firstError = err instanceof Error ? err.message : String(err);
+        }
+      }
+    }
+    setBatchLoading(false);
+    if (updated > 0) {
+      setBatchMessage({
+        text: `Aggiornati ${updated} veicoli su ${filtered.length} dalle tabelle ACI online.${firstError ? ` Alcuni errori: ${firstError}` : ''}`,
+        tone: 'ok',
+      });
+    } else {
+      setBatchMessage({
+        text: firstError || 'Nessun costo ACI aggiornato. Verifica la connessione al servizio.',
+        tone: 'danger',
+      });
+    }
+  };
+
+  const handleExportCsv = () => {
+    downloadCsv(
+      `flitco-veicoli-${todayISO()}.csv`,
+      [
+        'Targa',
+        'Marca',
+        'Modello',
+        'Allestimento',
+        'Anno',
+        'Alimentazione',
+        'Categoria',
+        'Posti',
+        'Km attuali',
+        'Costo ACI (€/km)',
+        'Stato',
+        'Sede',
+      ],
+      filtered.map((v) => [
+        v.targa,
+        v.marca,
+        v.modello,
+        v.allestimento,
+        v.anno,
+        v.alimentazione,
+        v.categoria,
+        v.posti,
+        v.kmAttuali,
+        v.costoKmAci.toFixed(4),
+        statusMeta(v.stato).label,
+        v.sede,
+      ]),
+    );
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header & Summary */}
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight text-[#111827]">Elenco veicoli</h2>
+          <p className="text-sm text-[#5b6472] mt-1">
+            {activeVehicles.length} veicoli attivi · Costo medio ACI{' '}
+            <span className="font-mono tabular-nums font-semibold text-[#111827]">
+              {formatAciRate(avgAciCost)}
+            </span>
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {role === 'ufficio' ? (
+            <>
+              <button
+                type="button"
+                onClick={handleBatchAciUpdate}
+                disabled={batchLoading || filtered.length === 0}
+                className={btnSecondaryClass}
+              >
+                <RefreshCw className={`w-4 h-4 ${batchLoading ? 'animate-spin' : ''}`} />
+                {batchLoading ? 'Aggiornamento ACI...' : 'Aggiorna costi ACI'}
+              </button>
+              <button type="button" onClick={handleExportCsv} className={btnSecondaryClass}>
+                <Download className="w-4 h-4" />
+                Esporta CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditing(null);
+                  setFormOpen(true);
+                }}
+                className={btnPrimaryClass}
+              >
+                <Plus className="w-4 h-4" />
+                Nuovo veicolo
+              </button>
+            </>
+          ) : null}
+        </div>
+      </div>
+
+      {batchMessage ? (
+        <div
+          className={`px-4 py-3 rounded-lg text-sm border ${
+            batchMessage.tone === 'ok'
+              ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#166534]'
+              : 'bg-[#fef2f2] border-[#fecaca] text-[#991b1b]'
+          }`}
+        >
+          {batchMessage.text}
+        </div>
+      ) : null}
+
+      {/* Toolbar: search, filters, view toggle */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 flex-1">
+          <div className="relative flex-1 min-w-[220px] max-w-sm">
+            <Search className="w-4 h-4 text-[#667085] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Cerca targa, marca, modello o sede..."
+              className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-[#d0d5dd] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1d4ed8]/20 focus:border-[#1d4ed8]"
+            />
+          </div>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            aria-label="Filtra per stato"
+            className="px-3 py-2 text-sm bg-white border border-[#d0d5dd] rounded-lg focus:outline-none focus:border-[#1d4ed8]"
+          >
+            <option value="tutti">Tutti gli stati</option>
+            <option value="disponibile">Disponibile</option>
+            <option value="prenotato">Prenotato</option>
+            <option value="in_uso">In uso</option>
+            <option value="manutenzione">In officina</option>
+          </select>
+          <select
+            value={fuelFilter}
+            onChange={(e) => setFuelFilter(e.target.value)}
+            aria-label="Filtra per alimentazione"
+            className="px-3 py-2 text-sm bg-white border border-[#d0d5dd] rounded-lg focus:outline-none focus:border-[#1d4ed8]"
+          >
+            <option value="tutte">Tutte le alimentazioni</option>
+            {FUEL_TYPES.map((ft) => (
+              <option key={ft} value={ft}>
+                {ft}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="inline-flex items-center p-1 bg-[#eceff3] rounded-lg self-start md:self-auto shrink-0">
+          <button
+            type="button"
+            onClick={() => setViewMode('tabella')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              viewMode === 'tabella'
+                ? 'bg-white text-[#111827] shadow-sm'
+                : 'text-[#5b6472] hover:text-[#111827]'
+            }`}
+          >
+            <List className="w-3.5 h-3.5" />
+            Tabella
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('schede')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              viewMode === 'schede'
+                ? 'bg-white text-[#111827] shadow-sm'
+                : 'text-[#5b6472] hover:text-[#111827]'
+            }`}
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+            Schede
+          </button>
+        </div>
+      </div>
+
+      {/* Data display */}
+      {filtered.length === 0 ? (
+        <EmptyState
+          title="Nessun veicolo trovato"
+          description="Modifica i filtri di ricerca oppure aggiungi un nuovo veicolo al parco aziendale."
+          actionLabel={role === 'ufficio' ? 'Aggiungi veicolo' : undefined}
+          onAction={
+            role === 'ufficio'
+              ? () => {
+                  setEditing(null);
+                  setFormOpen(true);
+                }
+              : undefined
+          }
+        />
+      ) : viewMode === 'tabella' ? (
+        <div className="bg-white border border-[#e4e7ec] rounded-xl overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse min-w-[860px]">
+              <thead>
+                <tr className="border-b border-[#e4e7ec] bg-[#fafbfc] text-xs font-semibold text-[#5b6472]">
+                  <th className="py-3 px-4">Veicolo</th>
+                  <th className="py-3 px-4">Targa</th>
+                  <th className="py-3 px-4">Alimentazione</th>
+                  <th className="py-3 px-4">Sede</th>
+                  <th className="py-3 px-4 text-right">Chilometri</th>
+                  <th className="py-3 px-4 text-right">Costo ACI</th>
+                  <th className="py-3 px-4">Stato</th>
+                  <th className="py-3 px-4 text-right">Azioni</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#e4e7ec] text-sm">
+                {filtered.map((v) => {
+                  const st = statusMeta(v.stato);
+                  return (
+                    <tr key={v.id} className="hover:bg-[#fafbfc] transition-colors">
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-3">
+                          <VehicleThumb
+                            src={v.immagineUrl}
+                            alt={`${v.marca} ${v.modello}`}
+                            plate={v.targa}
+                          />
+                          <div className="min-w-0">
+                            <p className="font-semibold text-[#111827] truncate">
+                              {v.marca} {v.modello}
+                            </p>
+                            <p className="text-xs text-[#667085] truncate">
+                              {v.allestimento || v.categoria} · {v.anno} · {v.posti} posti
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 plate-text font-semibold text-[#111827] whitespace-nowrap">
+                        {v.targa}
+                      </td>
+                      <td className="py-3 px-4 text-[#344054] whitespace-nowrap">{v.alimentazione}</td>
+                      <td className="py-3 px-4 text-[#344054] whitespace-nowrap">{v.sede}</td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums text-[#111827] whitespace-nowrap">
+                        {formatKm(v.kmAttuali)}
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setAciTarget(v)}
+                          className="group inline-flex flex-col items-end hover:text-[#1d4ed8]"
+                          title="Verifica o aggiorna dalle tabelle ACI"
+                        >
+                          <span className="font-mono tabular-nums font-semibold text-[#111827] group-hover:text-[#1d4ed8]">
+                            {formatAciRate(v.costoKmAci)}
+                          </span>
+                          <span className="text-[11px] text-[#667085] group-hover:text-[#1d4ed8]">
+                            {v.aciInfo ? `ACI ${v.aciInfo.annoTabella}` : 'Aggiorna ACI'}
+                          </span>
+                        </button>
+                      </td>
+                      <td className="py-3 px-4">
+                        <StatusText label={st.label} tone={st.tone} />
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          {v.stato === 'disponibile' ? (
+                            <button
+                              type="button"
+                              onClick={() => onQuickBook(v.id)}
+                              className="px-2.5 py-1.5 text-xs font-semibold text-[#1d4ed8] hover:bg-[#eff4ff] rounded-md transition-colors"
+                            >
+                              Prenota
+                            </button>
+                          ) : null}
+                          {role === 'ufficio' ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setAciTarget(v)}
+                                aria-label={`Aggiorna costo ACI ${v.targa}`}
+                                title="Consulta tabella ACI"
+                                className="p-1.5 text-[#5b6472] hover:text-[#1d4ed8] hover:bg-[#eff4ff] rounded-md transition-colors"
+                              >
+                                <RefreshCw className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditing(v);
+                                  setFormOpen(true);
+                                }}
+                                aria-label={`Modifica ${v.targa}`}
+                                title="Modifica veicolo"
+                                className="p-1.5 text-[#5b6472] hover:text-[#111827] hover:bg-[#f2f4f7] rounded-md transition-colors"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDecommTarget(v);
+                                  setDecommDate(todayISO());
+                                  setDecommReason('Fine leasing / dismissione programmata');
+                                }}
+                                aria-label={`Dismetti ${v.targa}`}
+                                title="Sposta in veicoli dismessi"
+                                className="p-1.5 text-[#5b6472] hover:text-[#b91c1c] hover:bg-[#fef2f2] rounded-md transition-colors"
+                              >
+                                <Archive className="w-4 h-4" />
+                              </button>
+                            </>
+                          ) : null}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+          {filtered.map((v) => {
+            const st = statusMeta(v.stato);
+            return (
+              <article
+                key={v.id}
+                className="bg-white border border-[#e4e7ec] rounded-xl overflow-hidden flex flex-col"
+              >
+                <div className="aspect-[4/3] w-full bg-[#eef0f4] overflow-hidden border-b border-[#e4e7ec]">
+                  {v.immagineUrl ? (
+                    <img
+                      src={v.immagineUrl}
+                      alt={`${v.marca} ${v.modello}`}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-[#667085]">
+                      <span className="plate-text text-sm">{v.targa}</span>
+                    </div>
+                  )}
+                </div>
+                <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h3 className="text-base font-semibold text-[#111827] truncate">
+                          {v.marca} {v.modello}
+                        </h3>
+                        <p className="text-xs text-[#5b6472] mt-0.5 truncate">
+                          {v.allestimento || v.categoria} · {v.anno} · {v.alimentazione}
+                        </p>
+                      </div>
+                      <StatusText label={st.label} tone={st.tone} />
+                    </div>
+                    <div className="grid grid-cols-3 gap-3 mt-4 pt-3 border-t border-[#e4e7ec] text-xs">
+                      <div>
+                        <span className="text-[#667085]">Targa</span>
+                        <p className="plate-text font-semibold text-[#111827] mt-0.5">{v.targa}</p>
+                      </div>
+                      <div>
+                        <span className="text-[#667085]">Chilometri</span>
+                        <p className="font-mono tabular-nums font-semibold text-[#111827] mt-0.5">
+                          {v.kmAttuali.toLocaleString('it-IT')}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-[#667085]">Costo ACI</span>
+                        <p className="font-mono tabular-nums font-semibold text-[#111827] mt-0.5">
+                          {v.costoKmAci > 0 ? `${v.costoKmAci.toFixed(3)} €` : '—'}
+                        </p>
+                      </div>
+                    </div>
+                    {v.aciInfo?.fonteUrl ? (
+                      <a
+                        href={v.aciInfo.fonteUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-2.5 inline-flex items-center gap-1 text-[11px] text-[#1d4ed8] hover:underline"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        ACI {v.aciInfo.annoTabella} · aggiornato {formatDateTime(v.aciInfo.aggiornatoIl)}
+                      </a>
+                    ) : null}
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-2 border-t border-[#e4e7ec]">
+                    {v.stato === 'disponibile' ? (
+                      <button
+                        type="button"
+                        onClick={() => onQuickBook(v.id)}
+                        className={`${btnPrimaryClass} flex-1 py-2 text-xs`}
+                      >
+                        Prenota veicolo
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => setAciTarget(v)}
+                      className={`${btnSecondaryClass} py-2 px-3 text-xs`}
+                    >
+                      ACI
+                    </button>
+                    {role === 'ufficio' ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditing(v);
+                          setFormOpen(true);
+                        }}
+                        className={`${btnSecondaryClass} py-2 px-3 text-xs`}
+                      >
+                        Modifica
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Vehicle create/edit modal */}
+      <VehicleFormModal
+        open={formOpen}
+        initial={editing}
+        onClose={() => {
+          setFormOpen(false);
+          setEditing(null);
+        }}
+        onSave={(veh) => {
+          onSaveVehicle(veh);
+          setFormOpen(false);
+          setEditing(null);
+        }}
+      />
+
+      {/* ACI lookup modal */}
+      <AciLookupModal
+        open={Boolean(aciTarget)}
+        vehicle={aciTarget}
+        onClose={() => setAciTarget(null)}
+        onApply={onUpdateAci}
+      />
+
+      {/* Decommission modal */}
+      <Modal
+        open={Boolean(decommTarget)}
+        onClose={() => setDecommTarget(null)}
+        title="Dismetti veicolo"
+        subtitle={decommTarget ? `${decommTarget.targa} · ${decommTarget.marca} ${decommTarget.modello}` : undefined}
+        size="sm"
+        footer={
+          <>
+            <button type="button" onClick={() => setDecommTarget(null)} className={btnSecondaryClass}>
+              Annulla
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (decommTarget) {
+                  onDecommission(decommTarget.id, decommDate, decommReason.trim() || 'Dismissione veicolo');
+                  setDecommTarget(null);
+                }
+              }}
+              className="px-4 py-2 text-sm font-medium text-white bg-[#b91c1c] hover:bg-[#991b1b] rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              Sposta nei dismessi
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-[#475467]">
+            Il veicolo verrà rimosso dall’elenco attivo e archiviato nella sezione{' '}
+            <strong className="text-[#111827]">Veicoli dismessi</strong> mantenendo lo storico.
+          </p>
+          <Field label="Data dismissione" required>
+            <input
+              type="date"
+              value={decommDate}
+              onChange={(e) => setDecommDate(e.target.value)}
+              className={inputClass}
+            />
+          </Field>
+          <Field label="Motivo dismissione" required>
+            <textarea
+              rows={3}
+              value={decommReason}
+              onChange={(e) => setDecommReason(e.target.value)}
+              className={inputClass}
+            />
+          </Field>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+function VehicleFormModal({
+  open,
+  initial,
+  onClose,
+  onSave,
+}: {
+  open: boolean;
+  initial: Vehicle | null;
+  onClose: () => void;
+  onSave: (vehicle: Vehicle) => void;
+}) {
+  const [targa, setTarga] = useState('');
+  const [marca, setMarca] = useState('');
+  const [modello, setModello] = useState('');
+  const [allestimento, setAllestimento] = useState('');
+  const [anno, setAnno] = useState(String(new Date().getFullYear()));
+  const [alimentazione, setAlimentazione] = useState<FuelType>('Benzina');
+  const [categoria, setCategoria] = useState<VehicleCategory>('Berlina');
+  const [cilindrata, setCilindrata] = useState('');
+  const [potenzaCv, setPotenzaCv] = useState('');
+  const [posti, setPosti] = useState('5');
+  const [kmAttuali, setKmAttuali] = useState('0');
+  const [costoKmAci, setCostoKmAci] = useState('0.50');
+  const [stato, setStato] = useState<VehicleStatus>('disponibile');
+  const [sede, setSede] = useState('Sede Milano');
+  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+
+  React.useEffect(() => {
+    if (!open) return;
+    if (initial) {
+      setTarga(initial.targa);
+      setMarca(initial.marca);
+      setModello(initial.modello);
+      setAllestimento(initial.allestimento || '');
+      setAnno(String(initial.anno));
+      setAlimentazione(initial.alimentazione);
+      setCategoria(initial.categoria);
+      setCilindrata(initial.cilindrata ? String(initial.cilindrata) : '');
+      setPotenzaCv(initial.potenzaCv ? String(initial.potenzaCv) : '');
+      setPosti(String(initial.posti));
+      setKmAttuali(String(initial.kmAttuali));
+      setCostoKmAci(initial.costoKmAci ? String(initial.costoKmAci) : '');
+      setStato(initial.stato);
+      setSede(initial.sede);
+      setNote(initial.note || '');
+    } else {
+      setTarga('');
+      setMarca('');
+      setModello('');
+      setAllestimento('');
+      setAnno(String(new Date().getFullYear()));
+      setAlimentazione('Ibrida');
+      setCategoria('Berlina');
+      setCilindrata('');
+      setPotenzaCv('');
+      setPosti('5');
+      setKmAttuali('0');
+      setCostoKmAci('');
+      setStato('disponibile');
+      setSede('Sede Milano');
+      setNote('');
+    }
+    setError('');
+  }, [open, initial]);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!targa.trim() || !marca.trim() || !modello.trim()) {
+      setError('Targa, marca e modello sono obbligatori.');
+      return;
+    }
+    const parsedAci = Number((costoKmAci || '0').replace(',', '.'));
+    onSave({
+      id: initial?.id || createId('veh'),
+      targa: targa.trim().toUpperCase(),
+      marca: marca.trim(),
+      modello: modello.trim(),
+      allestimento: allestimento.trim() || undefined,
+      anno: Number(anno) || new Date().getFullYear(),
+      alimentazione,
+      categoria,
+      cilindrata: cilindrata ? Number(cilindrata) : undefined,
+      potenzaCv: potenzaCv ? Number(potenzaCv) : undefined,
+      posti: Number(posti) || 5,
+      kmAttuali: Number(kmAttuali) || 0,
+      costoKmAci: Number.isFinite(parsedAci) && parsedAci > 0 ? parsedAci : 0,
+      aciInfo: initial?.aciInfo,
+      stato,
+      sede: sede.trim() || 'Sede principale',
+      immagineUrl: initial?.immagineUrl,
+      note: note.trim() || undefined,
+      createdAt: initial?.createdAt || todayISO(),
+    });
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={initial ? 'Modifica veicolo' : 'Nuovo veicolo'}
+      subtitle="Dopo il salvataggio puoi aggiornare automaticamente il costo €/km dalle tabelle ACI."
+      size="lg"
+      footer={
+        <>
+          <button type="button" onClick={onClose} className={btnSecondaryClass}>
+            Annulla
+          </button>
+          <button type="submit" form="vehicle-form" className={btnPrimaryClass}>
+            {initial ? 'Salva modifiche' : 'Aggiungi veicolo'}
+          </button>
+        </>
+      }
+    >
+      <form id="vehicle-form" onSubmit={handleSubmit} className="space-y-4">
+        {error ? (
+          <div className="p-3 rounded-lg bg-[#fef2f2] border border-[#fecaca] text-sm text-[#991b1b]">
+            {error}
+          </div>
+        ) : null}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <Field label="Targa" required>
+            <input
+              value={targa}
+              onChange={(e) => setTarga(e.target.value.toUpperCase())}
+              placeholder="ES. GP 123 AB"
+              className={`${inputClass} plate-text`}
+            />
+          </Field>
+          <Field label="Marca" required>
+            <input value={marca} onChange={(e) => setMarca(e.target.value)} placeholder="Fiat" className={inputClass} />
+          </Field>
+          <Field label="Modello" required>
+            <input
+              value={modello}
+              onChange={(e) => setModello(e.target.value)}
+              placeholder="Panda Hybrid"
+              className={inputClass}
+            />
+          </Field>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <Field label="Allestimento / Versione" className="sm:col-span-2">
+            <input
+              value={allestimento}
+              onChange={(e) => setAllestimento(e.target.value)}
+              placeholder="es. 1.0 FireFly 70 CV"
+              className={inputClass}
+            />
+          </Field>
+          <Field label="Anno">
+            <input
+              type="number"
+              value={anno}
+              onChange={(e) => setAnno(e.target.value)}
+              className={`${inputClass} font-mono tabular-nums`}
+            />
+          </Field>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+          <Field label="Alimentazione">
+            <select
+              value={alimentazione}
+              onChange={(e) => setAlimentazione(e.target.value as FuelType)}
+              className={inputClass}
+            >
+              {FUEL_TYPES.map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Categoria">
+            <select
+              value={categoria}
+              onChange={(e) => setCategoria(e.target.value as VehicleCategory)}
+              className={inputClass}
+            >
+              {CATEGORIES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Cilindrata (cc)">
+            <input
+              type="number"
+              value={cilindrata}
+              onChange={(e) => setCilindrata(e.target.value)}
+              placeholder="1498"
+              className={`${inputClass} font-mono tabular-nums`}
+            />
+          </Field>
+          <Field label="Potenza (CV)">
+            <input
+              type="number"
+              value={potenzaCv}
+              onChange={(e) => setPotenzaCv(e.target.value)}
+              placeholder="150"
+              className={`${inputClass} font-mono tabular-nums`}
+            />
+          </Field>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+          <Field label="Posti">
+            <input
+              type="number"
+              min={1}
+              max={9}
+              value={posti}
+              onChange={(e) => setPosti(e.target.value)}
+              className={`${inputClass} font-mono tabular-nums`}
+            />
+          </Field>
+          <Field label="Km attuali">
+            <input
+              type="number"
+              min={0}
+              value={kmAttuali}
+              onChange={(e) => setKmAttuali(e.target.value)}
+              className={`${inputClass} font-mono tabular-nums`}
+            />
+          </Field>
+          <Field label="Costo ACI (€/km)">
+            <input
+              type="text"
+              inputMode="decimal"
+              value={costoKmAci}
+              onChange={(e) => setCostoKmAci(e.target.value)}
+              placeholder="0.5420"
+              className={`${inputClass} font-mono tabular-nums`}
+            />
+          </Field>
+          <Field label="Stato">
+            <select
+              value={stato}
+              onChange={(e) => setStato(e.target.value as VehicleStatus)}
+              className={inputClass}
+            >
+              <option value="disponibile">Disponibile</option>
+              <option value="prenotato">Prenotato</option>
+              <option value="in_uso">In uso</option>
+              <option value="manutenzione">In officina</option>
+            </select>
+          </Field>
+        </div>
+        <Field label="Sede assegnazione">
+          <input value={sede} onChange={(e) => setSede(e.target.value)} className={inputClass} />
+        </Field>
+        <Field label="Note operative">
+          <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} className={inputClass} />
+        </Field>
+      </form>
+    </Modal>
+  );
+}

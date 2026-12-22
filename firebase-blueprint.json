@@ -1,0 +1,308 @@
+{
+  "entities": {
+    "Admin": {
+      "title": "Admin",
+      "description": "Utenti abilitati al ruolo ufficio/amministratore della flotta.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "createdAt"]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Veicolo aziendale operativo o dismesso.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targa": { "type": "string", "maxLength": 20 },
+        "marca": { "type": "string", "maxLength": 60 },
+        "modello": { "type": "string", "maxLength": 80 },
+        "allestimento": { "type": "string", "maxLength": 120 },
+        "anno": { "type": "integer" },
+        "alimentazione": {
+          "type": "string",
+          "enum": ["Benzina", "Diesel", "Ibrida", "Plug-in Hybrid", "Elettrica", "GPL", "Metano"]
+        },
+        "categoria": {
+          "type": "string",
+          "enum": ["City Car", "Berlina", "Station Wagon", "SUV", "Furgone"]
+        },
+        "cilindrata": { "type": "integer" },
+        "potenzaCv": { "type": "integer" },
+        "posti": { "type": "integer" },
+        "kmAttuali": { "type": "integer" },
+        "costoKmAci": { "type": "number" },
+        "aciInfo": { "type": "object" },
+        "stato": {
+          "type": "string",
+          "enum": ["disponibile", "prenotato", "in_uso", "manutenzione", "dismesso"]
+        },
+        "sede": { "type": "string", "maxLength": 100 },
+        "immagineUrl": { "type": "string", "maxLength": 500 },
+        "note": { "type": "string", "maxLength": 1000 },
+        "dismissioneData": { "type": "string", "maxLength": 32 },
+        "dismissioneMotivo": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "targa",
+        "marca",
+        "modello",
+        "anno",
+        "alimentazione",
+        "categoria",
+        "posti",
+        "kmAttuali",
+        "costoKmAci",
+        "stato",
+        "sede",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Driver": {
+      "title": "Driver",
+      "description": "Anagrafica autista con dati di contatto e patente (PII protetta).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nome": { "type": "string", "maxLength": 80 },
+        "cognome": { "type": "string", "maxLength": 80 },
+        "numeroPatente": { "type": "string", "maxLength": 40 },
+        "categoriaPatente": { "type": "string", "maxLength": 20 },
+        "scadenzaPatente": { "type": "string", "maxLength": 32 },
+        "cellulare": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "reparto": { "type": "string", "maxLength": 80 },
+        "note": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "nome",
+        "cognome",
+        "numeroPatente",
+        "categoriaPatente",
+        "cellulare",
+        "email",
+        "reparto",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Booking": {
+      "title": "Booking",
+      "description": "Prenotazione veicolo con dati ritiro, consegna, foto e segnalazioni.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "vehicleId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "driverId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dataInizio": { "type": "string", "maxLength": 32 },
+        "dataFine": { "type": "string", "maxLength": 32 },
+        "destinazione": { "type": "string", "maxLength": 200 },
+        "motivo": { "type": "string", "maxLength": 400 },
+        "stato": {
+          "type": "string",
+          "enum": ["prenotata", "in_corso", "completata", "annullata"]
+        },
+        "dataRitiroEffettiva": { "type": "string", "maxLength": 32 },
+        "kmRitiro": { "type": "integer" },
+        "carburanteRitiro": { "type": "string", "enum": ["Riserva", "1/4", "1/2", "3/4", "Pieno"] },
+        "noteRitiro": { "type": "string", "maxLength": 1000 },
+        "fotoRitiroIds": { "type": "array" },
+        "dataConsegnaEffettiva": { "type": "string", "maxLength": 32 },
+        "kmConsegna": { "type": "integer" },
+        "carburanteConsegna": { "type": "string", "enum": ["Riserva", "1/4", "1/2", "3/4", "Pieno"] },
+        "noteConsegna": { "type": "string", "maxLength": 1000 },
+        "fotoConsegnaIds": { "type": "array" },
+        "segnalazioneTesto": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "vehicleId",
+        "driverId",
+        "dataInizio",
+        "dataFine",
+        "destinazione",
+        "motivo",
+        "stato",
+        "fotoRitiroIds",
+        "fotoConsegnaIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Maintenance": {
+      "title": "Maintenance",
+      "description": "Registro tagliandi e manutenzioni programmate/completate.",
+      "type": "object",
+      "properties": {
+        "vehicleId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "data": { "type": "string", "maxLength": 32 },
+        "km": { "type": "integer" },
+        "prossimoKm": { "type": "integer" },
+        "prossimaData": { "type": "string", "maxLength": 32 },
+        "officina": { "type": "string", "maxLength": 160 },
+        "descrizione": { "type": "string", "maxLength": 500 },
+        "costo": { "type": "number" },
+        "stato": { "type": "string", "enum": ["programmato", "completato"] },
+        "fatturaRef": { "type": "string", "maxLength": 100 },
+        "note": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "vehicleId",
+        "data",
+        "km",
+        "officina",
+        "descrizione",
+        "costo",
+        "stato",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Inspection": {
+      "title": "Inspection",
+      "description": "Scadenziario revisioni ministeriali dei veicoli.",
+      "type": "object",
+      "properties": {
+        "vehicleId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dataEsecuzione": { "type": "string", "maxLength": 32 },
+        "dataScadenza": { "type": "string", "maxLength": 32 },
+        "centro": { "type": "string", "maxLength": 160 },
+        "esito": { "type": "string", "enum": ["regolare", "ripetere", "sospeso", "in_attesa"] },
+        "costo": { "type": "number" },
+        "km": { "type": "integer" },
+        "note": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "vehicleId",
+        "dataEsecuzione",
+        "dataScadenza",
+        "centro",
+        "esito",
+        "costo",
+        "km",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Insurance": {
+      "title": "Insurance",
+      "description": "Polizze assicurative RCA, furto/incendio e Kasko.",
+      "type": "object",
+      "properties": {
+        "vehicleId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "compagnia": { "type": "string", "maxLength": 120 },
+        "numeroPolizza": { "type": "string", "maxLength": 80 },
+        "tipologia": {
+          "type": "string",
+          "enum": ["RCA", "RCA + Furto/Incendio", "Kasko Completa", "Mini Kasko"]
+        },
+        "dataInizio": { "type": "string", "maxLength": 32 },
+        "dataScadenza": { "type": "string", "maxLength": 32 },
+        "premioAnnuo": { "type": "number" },
+        "massimale": { "type": "string", "maxLength": 60 },
+        "frazionamento": { "type": "string", "enum": ["Annuale", "Semestrale", "Trimestrale"] },
+        "note": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "vehicleId",
+        "compagnia",
+        "numeroPolizza",
+        "tipologia",
+        "dataInizio",
+        "dataScadenza",
+        "premioAnnuo",
+        "massimale",
+        "frazionamento",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Incident": {
+      "title": "Incident",
+      "description": "Incidenti, danni, guasti e segnalazioni degli autisti.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "vehicleId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "driverId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "data": { "type": "string", "maxLength": 32 },
+        "tipo": { "type": "string", "enum": ["incidente", "danno", "guasto", "segnalazione"] },
+        "gravita": { "type": "string", "enum": ["bassa", "media", "alta"] },
+        "luogo": { "type": "string", "maxLength": 200 },
+        "descrizione": { "type": "string", "maxLength": 1500 },
+        "fotoIds": { "type": "array" },
+        "costoRiparazione": { "type": "number" },
+        "constatazioneAmichevole": { "type": "boolean" },
+        "stato": { "type": "string", "enum": ["aperta", "in_gestione", "chiusa"] },
+        "noteUfficio": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "vehicleId",
+        "data",
+        "tipo",
+        "gravita",
+        "luogo",
+        "descrizione",
+        "fotoIds",
+        "stato",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Elenco degli amministratori/ufficio abilitati alla gestione completa della flotta."
+    },
+    "/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/Vehicle" },
+      "description": "Elenco dei veicoli aziendali operativi e dismessi."
+    },
+    "/drivers/{driverId}": {
+      "schema": { "$ref": "#/entities/Driver" },
+      "description": "Anagrafica autisti con dati personali protetti (PII)."
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/Booking" },
+      "description": "Prenotazioni attive e storico utilizzi."
+    },
+    "/maintenance/{recordId}": {
+      "schema": { "$ref": "#/entities/Maintenance" },
+      "description": "Tagliandi e interventi di manutenzione gestiti dall'ufficio."
+    },
+    "/inspections/{recordId}": {
+      "schema": { "$ref": "#/entities/Inspection" },
+      "description": "Revisioni ministeriali gestite dall'ufficio."
+    },
+    "/insurances/{recordId}": {
+      "schema": { "$ref": "#/entities/Insurance" },
+      "description": "Polizze assicurative gestite dall'ufficio."
+    },
+    "/incidents/{recordId}": {
+      "schema": { "$ref": "#/entities/Incident" },
+      "description": "Segnalazioni, danni, guasti e incidenti."
+    }
+  }
+}

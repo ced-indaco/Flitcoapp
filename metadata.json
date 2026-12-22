@@ -1,0 +1,6 @@
+{
+  "name": "Indaco Flotta",
+  "description": "Gestionale completo per veicoli aziendali, prenotazioni, ritiro e consegna con foto, scadenze tagliandi, revisioni, assicurazioni, incidenti, autisti e calcolo costi chilometrici ACI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

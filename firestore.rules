@@ -1,0 +1,467 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core identity & validation primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'ced@indaco-servizi.eu' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalInt(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isBoundedPhotoIdList(data, field) {
+      return field in data
+        && data[field] is list
+        && data[field].size() <= 12
+        && (data[field].size() == 0 || (data[field][0] is string && data[field][0].size() <= 128));
+    }
+
+    function isValidAciInfo(data) {
+      return !('aciInfo' in data) || (
+        data.aciInfo is map
+        && data.aciInfo.keys().hasAll(['costoPerKm', 'voceAci', 'annoTabella', 'fasciaKm', 'fonteTitolo', 'nota', 'aggiornatoIl'])
+        && data.aciInfo.costoPerKm is number && data.aciInfo.costoPerKm >= 0 && data.aciInfo.costoPerKm <= 50
+        && isNonEmptyString(data.aciInfo.voceAci, 240)
+        && data.aciInfo.annoTabella is int && data.aciInfo.annoTabella >= 2000 && data.aciInfo.annoTabella <= 2100
+        && data.aciInfo.fasciaKm is int && data.aciInfo.fasciaKm >= 1000 && data.aciInfo.fasciaKm <= 200000
+        && isNonEmptyString(data.aciInfo.fonteTitolo, 200)
+        && data.aciInfo.nota is string && data.aciInfo.nota.size() <= 1000
+        && isNonEmptyString(data.aciInfo.aggiornatoIl, 64)
+      );
+    }
+
+    // Entity validation blueprints
+    function isValidAdmin(data) {
+      return data.keys().hasAll(['email', 'createdAt'])
+        && data.keys().hasOnly(['email', 'displayName', 'createdAt'])
+        && isNonEmptyString(data.email, 160)
+        && isOptionalString(data, 'displayName', 120)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidVehicle(data) {
+      return data.keys().hasAll([
+          'targa', 'marca', 'modello', 'anno', 'alimentazione', 'categoria',
+          'posti', 'kmAttuali', 'costoKmAci', 'stato', 'sede', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'targa', 'marca', 'modello', 'allestimento', 'anno', 'alimentazione',
+          'categoria', 'cilindrata', 'potenzaCv', 'posti', 'kmAttuali', 'costoKmAci',
+          'aciInfo', 'stato', 'sede', 'immagineUrl', 'note',
+          'dismissioneData', 'dismissioneMotivo', 'createdAt', 'updatedAt'
+        ])
+        && isOptionalString(data, 'id', 128)
+        && isNonEmptyString(data.targa, 20)
+        && isNonEmptyString(data.marca, 60)
+        && isNonEmptyString(data.modello, 80)
+        && isOptionalString(data, 'allestimento', 120)
+        && data.anno is int && data.anno >= 1980 && data.anno <= 2100
+        && data.alimentazione in ['Benzina', 'Diesel', 'Ibrida', 'Plug-in Hybrid', 'Elettrica', 'GPL', 'Metano']
+        && data.categoria in ['City Car', 'Berlina', 'Station Wagon', 'SUV', 'Furgone']
+        && isOptionalInt(data, 'cilindrata', 0, 10000)
+        && isOptionalInt(data, 'potenzaCv', 0, 2000)
+        && data.posti is int && data.posti >= 1 && data.posti <= 9
+        && data.kmAttuali is int && data.kmAttuali >= 0 && data.kmAttuali <= 2000000
+        && data.costoKmAci is number && data.costoKmAci >= 0 && data.costoKmAci <= 50
+        && isValidAciInfo(data)
+        && data.stato in ['disponibile', 'prenotato', 'in_uso', 'manutenzione', 'dismesso']
+        && isNonEmptyString(data.sede, 100)
+        && isOptionalString(data, 'immagineUrl', 500)
+        && isOptionalString(data, 'note', 1000)
+        && isOptionalString(data, 'dismissioneData', 32)
+        && isOptionalString(data, 'dismissioneMotivo', 400)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDriver(data) {
+      return data.keys().hasAll([
+          'ownerId', 'nome', 'cognome', 'numeroPatente', 'categoriaPatente',
+          'cellulare', 'email', 'reparto', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'nome', 'cognome', 'numeroPatente', 'categoriaPatente',
+          'scadenzaPatente', 'cellulare', 'email', 'reparto', 'note',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isNonEmptyString(data.nome, 80)
+        && isNonEmptyString(data.cognome, 80)
+        && isNonEmptyString(data.numeroPatente, 40)
+        && isNonEmptyString(data.categoriaPatente, 20)
+        && isOptionalString(data, 'scadenzaPatente', 32)
+        && isNonEmptyString(data.cellulare, 40)
+        && isNonEmptyString(data.email, 160)
+        && isNonEmptyString(data.reparto, 80)
+        && isOptionalString(data, 'note', 600)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBooking(data) {
+      return data.keys().hasAll([
+          'ownerId', 'vehicleId', 'driverId', 'dataInizio', 'dataFine',
+          'destinazione', 'motivo', 'stato', 'fotoRitiroIds', 'fotoConsegnaIds',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'vehicleId', 'driverId', 'dataInizio', 'dataFine',
+          'destinazione', 'motivo', 'stato',
+          'dataRitiroEffettiva', 'kmRitiro', 'carburanteRitiro', 'noteRitiro', 'fotoRitiroIds',
+          'dataConsegnaEffettiva', 'kmConsegna', 'carburanteConsegna', 'noteConsegna', 'fotoConsegnaIds',
+          'segnalazioneTesto', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.vehicleId)
+        && isValidId(data.driverId)
+        && isNonEmptyString(data.dataInizio, 32)
+        && isNonEmptyString(data.dataFine, 32)
+        && isNonEmptyString(data.destinazione, 200)
+        && isNonEmptyString(data.motivo, 400)
+        && data.stato in ['prenotata', 'in_corso', 'completata', 'annullata']
+        && isOptionalString(data, 'dataRitiroEffettiva', 32)
+        && isOptionalInt(data, 'kmRitiro', 0, 2000000)
+        && (!('carburanteRitiro' in data) || data.carburanteRitiro in ['Riserva', '1/4', '1/2', '3/4', 'Pieno'])
+        && isOptionalString(data, 'noteRitiro', 1000)
+        && isBoundedPhotoIdList(data, 'fotoRitiroIds')
+        && isOptionalString(data, 'dataConsegnaEffettiva', 32)
+        && isOptionalInt(data, 'kmConsegna', 0, 2000000)
+        && (!('carburanteConsegna' in data) || data.carburanteConsegna in ['Riserva', '1/4', '1/2', '3/4', 'Pieno'])
+        && isOptionalString(data, 'noteConsegna', 1000)
+        && isBoundedPhotoIdList(data, 'fotoConsegnaIds')
+        && isOptionalString(data, 'segnalazioneTesto', 1000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMaintenance(data) {
+      return data.keys().hasAll([
+          'vehicleId', 'data', 'km', 'officina', 'descrizione',
+          'costo', 'stato', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'vehicleId', 'data', 'km', 'prossimoKm', 'prossimaData',
+          'officina', 'descrizione', 'costo', 'stato', 'fatturaRef', 'note',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.vehicleId)
+        && isNonEmptyString(data.data, 32)
+        && data.km is int && data.km >= 0 && data.km <= 2000000
+        && isOptionalInt(data, 'prossimoKm', 0, 2000000)
+        && isOptionalString(data, 'prossimaData', 32)
+        && isNonEmptyString(data.officina, 160)
+        && isNonEmptyString(data.descrizione, 500)
+        && data.costo is number && data.costo >= 0 && data.costo <= 200000
+        && data.stato in ['programmato', 'completato']
+        && isOptionalString(data, 'fatturaRef', 100)
+        && isOptionalString(data, 'note', 600)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInspection(data) {
+      return data.keys().hasAll([
+          'vehicleId', 'dataEsecuzione', 'dataScadenza', 'centro',
+          'esito', 'costo', 'km', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'vehicleId', 'dataEsecuzione', 'dataScadenza', 'centro',
+          'esito', 'costo', 'km', 'note', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.vehicleId)
+        && isNonEmptyString(data.dataEsecuzione, 32)
+        && isNonEmptyString(data.dataScadenza, 32)
+        && isNonEmptyString(data.centro, 160)
+        && data.esito in ['regolare', 'ripetere', 'sospeso', 'in_attesa']
+        && data.costo is number && data.costo >= 0 && data.costo <= 5000
+        && data.km is int && data.km >= 0 && data.km <= 2000000
+        && isOptionalString(data, 'note', 600)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInsurance(data) {
+      return data.keys().hasAll([
+          'vehicleId', 'compagnia', 'numeroPolizza', 'tipologia',
+          'dataInizio', 'dataScadenza', 'premioAnnuo', 'massimale',
+          'frazionamento', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'vehicleId', 'compagnia', 'numeroPolizza', 'tipologia',
+          'dataInizio', 'dataScadenza', 'premioAnnuo', 'massimale',
+          'frazionamento', 'note', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.vehicleId)
+        && isNonEmptyString(data.compagnia, 120)
+        && isNonEmptyString(data.numeroPolizza, 80)
+        && data.tipologia in ['RCA', 'RCA + Furto/Incendio', 'Kasko Completa', 'Mini Kasko']
+        && isNonEmptyString(data.dataInizio, 32)
+        && isNonEmptyString(data.dataScadenza, 32)
+        && data.premioAnnuo is number && data.premioAnnuo >= 0 && data.premioAnnuo <= 100000
+        && isNonEmptyString(data.massimale, 60)
+        && data.frazionamento in ['Annuale', 'Semestrale', 'Trimestrale']
+        && isOptionalString(data, 'note', 600)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIncident(data) {
+      return data.keys().hasAll([
+          'ownerId', 'vehicleId', 'data', 'tipo', 'gravita',
+          'luogo', 'descrizione', 'fotoIds', 'stato', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'vehicleId', 'driverId', 'bookingId', 'data',
+          'tipo', 'gravita', 'luogo', 'descrizione', 'fotoIds',
+          'costoRiparazione', 'constatazioneAmichevole', 'stato', 'noteUfficio',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.vehicleId)
+        && (!('driverId' in data) || isValidId(data.driverId))
+        && (!('bookingId' in data) || isValidId(data.bookingId))
+        && isNonEmptyString(data.data, 32)
+        && data.tipo in ['incidente', 'danno', 'guasto', 'segnalazione']
+        && data.gravita in ['bassa', 'media', 'alta']
+        && isNonEmptyString(data.luogo, 200)
+        && isNonEmptyString(data.descrizione, 1500)
+        && isBoundedPhotoIdList(data, 'fotoIds')
+        && isOptionalNumber(data, 'costoRiparazione', 0, 200000)
+        && (!('constatazioneAmichevole' in data) || data.constatazioneAmichevole is bool)
+        && data.stato in ['aperta', 'in_gestione', 'chiusa']
+        && isOptionalString(data, 'noteUfficio', 1000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Collection: admins
+    match /admins/{adminId} {
+      allow get: if isVerified() && isValidId(adminId) && (adminId == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(adminId) && isValidAdmin(incoming()) && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(adminId) && isValidAdmin(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(adminId);
+    }
+
+    // Collection: vehicles
+    match /vehicles/{vehicleId} {
+      allow get: if isVerified() && isValidId(vehicleId) && (isAdmin() || existing().stato != 'dismesso');
+      allow list: if isVerified() && (isAdmin() || existing().stato in ['disponibile', 'prenotato', 'in_uso', 'manutenzione']);
+      allow create: if isAdmin()
+        && isValidId(vehicleId)
+        && isValidVehicle(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(vehicleId)
+        && isValidVehicle(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().stato != 'dismesso'
+            && incoming().stato in ['disponibile', 'prenotato', 'in_uso', 'manutenzione']
+            && incoming().kmAttuali >= existing().kmAttuali
+            && incoming().diff(existing()).affectedKeys().hasOnly(['stato', 'kmAttuali', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(vehicleId);
+    }
+
+    // Collection: drivers (PII strictly isolated)
+    match /drivers/{driverId} {
+      allow get: if isVerified() && isValidId(driverId) && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isVerified() && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(driverId)
+        && isValidDriver(incoming())
+        && (isAdmin() || incoming().ownerId == request.auth.uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(driverId)
+        && isValidDriver(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'nome', 'cognome', 'numeroPatente', 'categoriaPatente',
+              'scadenzaPatente', 'cellulare', 'email', 'reparto', 'note', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(driverId);
+    }
+
+    // Collection: bookings
+    match /bookings/{bookingId} {
+      allow get: if isVerified() && isValidId(bookingId) && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isVerified() && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(bookingId)
+        && isValidBooking(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().stato == 'prenotata'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/vehicles/$(incoming().vehicleId))
+        && existsAfter(/databases/$(database)/documents/drivers/$(incoming().driverId));
+      allow update: if isVerified()
+        && isValidId(bookingId)
+        && isValidBooking(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().vehicleId == existing().vehicleId
+        && incoming().driverId == existing().driverId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && existing().stato == 'prenotata'
+            && (
+              (incoming().stato == 'in_corso' && incoming().diff(existing()).affectedKeys().hasOnly([
+                'stato', 'dataRitiroEffettiva', 'kmRitiro', 'carburanteRitiro', 'noteRitiro', 'fotoRitiroIds', 'updatedAt'
+              ])) ||
+              (incoming().stato == 'annullata' && incoming().diff(existing()).affectedKeys().hasOnly([
+                'stato', 'updatedAt'
+              ]))
+            )
+          ) ||
+          (
+            existing().ownerId == request.auth.uid
+            && existing().stato == 'in_corso'
+            && incoming().stato == 'completata'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'stato', 'dataConsegnaEffettiva', 'kmConsegna', 'carburanteConsegna', 'noteConsegna', 'fotoConsegnaIds', 'segnalazioneTesto', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(bookingId);
+    }
+
+    // Office-only collections: maintenance, inspections, insurances
+    match /maintenance/{recordId} {
+      allow get: if isAdmin() && isValidId(recordId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(recordId)
+        && isValidMaintenance(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/vehicles/$(incoming().vehicleId));
+      allow update: if isAdmin()
+        && isValidId(recordId)
+        && isValidMaintenance(incoming())
+        && incoming().vehicleId == existing().vehicleId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(recordId);
+    }
+
+    match /inspections/{recordId} {
+      allow get: if isAdmin() && isValidId(recordId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(recordId)
+        && isValidInspection(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/vehicles/$(incoming().vehicleId));
+      allow update: if isAdmin()
+        && isValidId(recordId)
+        && isValidInspection(incoming())
+        && incoming().vehicleId == existing().vehicleId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(recordId);
+    }
+
+    match /insurances/{recordId} {
+      allow get: if isAdmin() && isValidId(recordId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(recordId)
+        && isValidInsurance(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/vehicles/$(incoming().vehicleId));
+      allow update: if isAdmin()
+        && isValidId(recordId)
+        && isValidInsurance(incoming())
+        && incoming().vehicleId == existing().vehicleId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(recordId);
+    }
+
+    // Collection: incidents & reports
+    match /incidents/{recordId} {
+      allow get: if isVerified() && isValidId(recordId) && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isVerified() && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(recordId)
+        && isValidIncident(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().stato == 'aperta'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/vehicles/$(incoming().vehicleId));
+      allow update: if isAdmin()
+        && isValidId(recordId)
+        && isValidIncident(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().vehicleId == existing().vehicleId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(recordId);
+    }
+  }
+}

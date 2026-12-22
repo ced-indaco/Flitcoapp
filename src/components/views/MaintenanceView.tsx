@@ -1,0 +1,431 @@
+import React, { useMemo, useState } from 'react';
+import { Check, Pencil, Plus, Trash2 } from 'lucide-react';
+import { MaintenanceRecord, MaintenanceStatus, Vehicle } from '../../types/fleet';
+import { createId, formatDate, formatEuro, formatKm, todayISO } from '../../lib/format';
+import {
+  ConfirmDialog,
+  EmptyState,
+  Field,
+  Modal,
+  StatusText,
+  btnPrimaryClass,
+  btnSecondaryClass,
+  inputClass,
+} from '../ui';
+
+export function MaintenanceView({
+  records,
+  vehicles,
+  onSave,
+  onDelete,
+  openNewTrigger,
+  onConsumeNewTrigger,
+}: {
+  records: MaintenanceRecord[];
+  vehicles: Vehicle[];
+  onSave: (record: MaintenanceRecord) => void;
+  onDelete: (id: string) => void;
+  openNewTrigger?: boolean;
+  onConsumeNewTrigger?: () => void;
+}) {
+  const [statusFilter, setStatusFilter] = useState<'tutti' | MaintenanceStatus>('tutti');
+  const [vehicleFilter, setVehicleFilter] = useState('tutti');
+  const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState<MaintenanceRecord | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<MaintenanceRecord | null>(null);
+
+  React.useEffect(() => {
+    if (openNewTrigger) {
+      setEditing(null);
+      setFormOpen(true);
+      onConsumeNewTrigger?.();
+    }
+  }, [openNewTrigger, onConsumeNewTrigger]);
+
+  const vehicleMap = useMemo(() => new Map(vehicles.map((v) => [v.id, v])), [vehicles]);
+
+  const filtered = useMemo(
+    () =>
+      records
+        .filter((r) => (statusFilter === 'tutti' ? true : r.stato === statusFilter))
+        .filter((r) => (vehicleFilter === 'tutti' ? true : r.vehicleId === vehicleFilter))
+        .sort((a, b) => b.data.localeCompare(a.data)),
+    [records, statusFilter, vehicleFilter],
+  );
+
+  const totalSpent = useMemo(
+    () => filtered.reduce((acc, r) => acc + (r.costo || 0), 0),
+    [filtered],
+  );
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight text-[#111827]">Tagliandi</h2>
+          <p className="text-sm text-[#5b6472] mt-1">
+            Gestione manutenzione ordinaria e programmata · Totale interventi{' '}
+            <span className="font-mono tabular-nums font-semibold text-[#111827]">
+              {formatEuro(totalSpent)}
+            </span>
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setEditing(null);
+            setFormOpen(true);
+          }}
+          className={btnPrimaryClass}
+        >
+          <Plus className="w-4 h-4" />
+          Nuovo tagliando
+        </button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="inline-flex items-center p-1 bg-[#eceff3] rounded-lg">
+          {(['tutti', 'programmato', 'completato'] as const).map((st) => (
+            <button
+              key={st}
+              type="button"
+              onClick={() => setStatusFilter(st)}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                statusFilter === st ? 'bg-white text-[#111827] shadow-sm' : 'text-[#5b6472]'
+              }`}
+            >
+              {st === 'tutti' ? 'Tutti' : st === 'programmato' ? 'Programmati' : 'Completati'}
+            </button>
+          ))}
+        </div>
+        <select
+          value={vehicleFilter}
+          onChange={(e) => setVehicleFilter(e.target.value)}
+          className="px-3 py-2 text-sm bg-white border border-[#d0d5dd] rounded-lg"
+        >
+          <option value="tutti">Tutti i veicoli</option>
+          {vehicles.map((v) => (
+            <option key={v.id} value={v.id}>
+              {v.targa} — {v.marca} {v.modello}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {filtered.length === 0 ? (
+        <EmptyState
+          title="Nessun tagliando registrato"
+          description="Pianifica un intervento in officina oppure registra un tagliando già eseguito."
+          actionLabel="Aggiungi tagliando"
+          onAction={() => {
+            setEditing(null);
+            setFormOpen(true);
+          }}
+        />
+      ) : (
+        <div className="bg-white border border-[#e4e7ec] rounded-xl overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse min-w-[820px]">
+              <thead>
+                <tr className="border-b border-[#e4e7ec] bg-[#fafbfc] text-xs font-semibold text-[#5b6472]">
+                  <th className="py-3 px-4">Data</th>
+                  <th className="py-3 px-4">Veicolo</th>
+                  <th className="py-3 px-4">Intervento e officina</th>
+                  <th className="py-3 px-4 text-right">Km</th>
+                  <th className="py-3 px-4 text-right">Prossimo</th>
+                  <th className="py-3 px-4 text-right">Costo</th>
+                  <th className="py-3 px-4">Stato</th>
+                  <th className="py-3 px-4 text-right">Azioni</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#e4e7ec] text-sm">
+                {filtered.map((r) => {
+                  const v = vehicleMap.get(r.vehicleId);
+                  return (
+                    <tr key={r.id} className="hover:bg-[#fafbfc]">
+                      <td className="py-3 px-4 font-mono tabular-nums text-[#344054] whitespace-nowrap">
+                        {formatDate(r.data)}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <p className="font-semibold text-[#111827]">{v ? `${v.marca} ${v.modello}` : '—'}</p>
+                        <p className="plate-text text-xs text-[#667085]">{v?.targa}</p>
+                      </td>
+                      <td className="py-3 px-4 max-w-[260px]">
+                        <p className="text-[#111827] font-medium truncate">{r.descrizione}</p>
+                        <p className="text-xs text-[#667085] truncate">
+                          {r.officina}
+                          {r.fatturaRef ? ` · Rif. ${r.fatturaRef}` : ''}
+                        </p>
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums text-[#111827] whitespace-nowrap">
+                        {formatKm(r.km)}
+                      </td>
+                      <td className="py-3 px-4 text-right text-xs font-mono tabular-nums text-[#5b6472] whitespace-nowrap">
+                        <div>{r.prossimoKm ? formatKm(r.prossimoKm) : '—'}</div>
+                        <div>{r.prossimaData ? formatDate(r.prossimaData) : ''}</div>
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-[#111827] whitespace-nowrap">
+                        {formatEuro(r.costo)}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <StatusText
+                          label={r.stato === 'completato' ? 'Completato' : 'Programmato'}
+                          tone={r.stato === 'completato' ? 'ok' : 'warn'}
+                        />
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          {r.stato === 'programmato' ? (
+                            <button
+                              type="button"
+                              onClick={() => onSave({ ...r, stato: 'completato' })}
+                              title="Segna come completato"
+                              className="p-1.5 text-[#15803d] hover:bg-[#f0fdf4] rounded-md"
+                            >
+                              <Check className="w-4 h-4" />
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditing(r);
+                              setFormOpen(true);
+                            }}
+                            title="Modifica tagliando"
+                            className="p-1.5 text-[#5b6472] hover:text-[#111827] hover:bg-[#f2f4f7] rounded-md"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(r)}
+                            title="Elimina tagliando"
+                            className="p-1.5 text-[#5b6472] hover:text-[#b91c1c] hover:bg-[#fef2f2] rounded-md"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      <MaintenanceModal
+        open={formOpen}
+        initial={editing}
+        vehicles={vehicles}
+        onClose={() => {
+          setFormOpen(false);
+          setEditing(null);
+        }}
+        onSave={(rec) => {
+          onSave(rec);
+          setFormOpen(false);
+          setEditing(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Elimina tagliando"
+        description="Vuoi rimuovere definitivamente questa registrazione di manutenzione?"
+        confirmLabel="Elimina"
+        danger
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget) {
+            onDelete(deleteTarget.id);
+            setDeleteTarget(null);
+          }
+        }}
+      />
+    </div>
+  );
+}
+
+function MaintenanceModal({
+  open,
+  initial,
+  vehicles,
+  onClose,
+  onSave,
+}: {
+  open: boolean;
+  initial: MaintenanceRecord | null;
+  vehicles: Vehicle[];
+  onClose: () => void;
+  onSave: (record: MaintenanceRecord) => void;
+}) {
+  const [vehicleId, setVehicleId] = useState('');
+  const [data, setData] = useState(todayISO());
+  const [km, setKm] = useState('0');
+  const [prossimoKm, setProssimoKm] = useState('');
+  const [prossimaData, setProssimaData] = useState('');
+  const [officina, setOfficina] = useState('');
+  const [descrizione, setDescrizione] = useState('');
+  const [costo, setCosto] = useState('0');
+  const [stato, setStato] = useState<MaintenanceStatus>('programmato');
+  const [fatturaRef, setFatturaRef] = useState('');
+  const [note, setNote] = useState('');
+
+  React.useEffect(() => {
+    if (!open) return;
+    if (initial) {
+      setVehicleId(initial.vehicleId);
+      setData(initial.data);
+      setKm(String(initial.km));
+      setProssimoKm(initial.prossimoKm ? String(initial.prossimoKm) : '');
+      setProssimaData(initial.prossimaData || '');
+      setOfficina(initial.officina);
+      setDescrizione(initial.descrizione);
+      setCosto(String(initial.costo));
+      setStato(initial.stato);
+      setFatturaRef(initial.fatturaRef || '');
+      setNote(initial.note || '');
+    } else {
+      const firstVeh = vehicles.find((v) => v.stato !== 'dismesso') || vehicles[0];
+      setVehicleId(firstVeh?.id || '');
+      setData(todayISO());
+      setKm(String(firstVeh?.kmAttuali ?? 0));
+      setProssimoKm(firstVeh ? String(firstVeh.kmAttuali + 15000) : '');
+      setProssimaData('');
+      setOfficina('');
+      setDescrizione('');
+      setCosto('0');
+      setStato('programmato');
+      setFatturaRef('');
+      setNote('');
+    }
+  }, [open, initial, vehicles]);
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={initial ? 'Modifica tagliando' : 'Nuovo tagliando'}
+      size="lg"
+      footer={
+        <>
+          <button type="button" onClick={onClose} className={btnSecondaryClass}>
+            Annulla
+          </button>
+          <button type="submit" form="maint-form" className={btnPrimaryClass}>
+            Salva tagliando
+          </button>
+        </>
+      }
+    >
+      <form
+        id="maint-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!vehicleId || !descrizione.trim()) return;
+          onSave({
+            id: initial?.id || createId('mnt'),
+            vehicleId,
+            data,
+            km: Number(km) || 0,
+            prossimoKm: prossimoKm ? Number(prossimoKm) : undefined,
+            prossimaData: prossimaData || undefined,
+            officina: officina.trim() || 'Officina autorizzata',
+            descrizione: descrizione.trim(),
+            costo: Number(costo.replace(',', '.')) || 0,
+            stato,
+            fatturaRef: fatturaRef.trim() || undefined,
+            note: note.trim() || undefined,
+          });
+        }}
+        className="space-y-4"
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <Field label="Veicolo" required>
+            <select value={vehicleId} onChange={(e) => setVehicleId(e.target.value)} className={inputClass}>
+              {vehicles.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.targa} — {v.marca} {v.modello}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Stato">
+            <select
+              value={stato}
+              onChange={(e) => setStato(e.target.value as MaintenanceStatus)}
+              className={inputClass}
+            >
+              <option value="programmato">Programmato</option>
+              <option value="completato">Completato</option>
+            </select>
+          </Field>
+          <Field label="Data intervento" required>
+            <input type="date" value={data} onChange={(e) => setData(e.target.value)} className={inputClass} />
+          </Field>
+          <Field label="Officina">
+            <input
+              value={officina}
+              onChange={(e) => setOfficina(e.target.value)}
+              placeholder="Nome officina"
+              className={inputClass}
+            />
+          </Field>
+        </div>
+        <Field label="Descrizione intervento" required>
+          <input
+            value={descrizione}
+            onChange={(e) => setDescrizione(e.target.value)}
+            placeholder="es. Cambio olio, filtri e controllo freni"
+            className={inputClass}
+          />
+        </Field>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+          <Field label="Km attuali">
+            <input
+              type="number"
+              value={km}
+              onChange={(e) => setKm(e.target.value)}
+              className={`${inputClass} font-mono tabular-nums`}
+            />
+          </Field>
+          <Field label="Prossimo km">
+            <input
+              type="number"
+              value={prossimoKm}
+              onChange={(e) => setProssimoKm(e.target.value)}
+              className={`${inputClass} font-mono tabular-nums`}
+            />
+          </Field>
+          <Field label="Prossima data">
+            <input
+              type="date"
+              value={prossimaData}
+              onChange={(e) => setProssimaData(e.target.value)}
+              className={inputClass}
+            />
+          </Field>
+          <Field label="Costo (€)">
+            <input
+              type="text"
+              inputMode="decimal"
+              value={costo}
+              onChange={(e) => setCosto(e.target.value)}
+              className={`${inputClass} font-mono tabular-nums`}
+            />
+          </Field>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <Field label="Riferimento fattura / preventivo">
+            <input value={fatturaRef} onChange={(e) => setFatturaRef(e.target.value)} className={inputClass} />
+          </Field>
+          <Field label="Note">
+            <input value={note} onChange={(e) => setNote(e.target.value)} className={inputClass} />
+          </Field>
+        </div>
+      </form>
+    </Modal>
+  );
+}
