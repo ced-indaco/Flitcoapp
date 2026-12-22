@@ -5,6 +5,8 @@ import {
   CalendarClock,
   Car,
   ClipboardCheck,
+  Clock,
+  Fuel,
   History,
   LayoutDashboard,
   LogOut,
@@ -51,6 +53,8 @@ export function Sidebar({
     veicoli: number;
     prenotazioni: number;
     storico: number;
+    scadenziario: number;
+    rifornimenti: number;
     tagliandi: number;
     revisioni: number;
     assicurazioni: number;
@@ -83,6 +87,8 @@ export function Sidebar({
     {
       label: 'Scadenze e Ufficio',
       items: [
+        { id: 'scadenziario', label: 'Scadenziario', icon: Clock, count: counts.scadenziario },
+        { id: 'rifornimenti', label: 'Rifornimenti', icon: Fuel, count: counts.rifornimenti },
         { id: 'tagliandi', label: 'Tagliandi', icon: Wrench, count: counts.tagliandi },
         { id: 'revisioni', label: 'Revisioni', icon: ClipboardCheck, count: counts.revisioni },
         { id: 'assicurazioni', label: 'Assicurazioni', icon: ShieldCheck, count: counts.assicurazioni },
@@ -168,7 +174,7 @@ export function Sidebar({
                             className={`text-xs tabular-nums font-mono shrink-0 ${
                               isActive
                                 ? 'text-[#0b63e5]'
-                                : item.id === 'incidenti' && item.count > 0
+                                : (item.id === 'incidenti' || item.id === 'scadenziario') && item.count > 0
                                   ? 'text-[#b91c1c] font-semibold'
                                   : 'text-[#667085]'
                             }`}

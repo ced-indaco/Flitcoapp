@@ -77,13 +77,14 @@ export function DriversView({
   const handleExport = () => {
     downloadCsv(
       `flitco-autisti-${todayISO()}.csv`,
-      ['Nome', 'Cognome', 'Numero patente', 'Categoria', 'Scadenza patente', 'Cellulare', 'Email', 'Reparto', 'Prenotazioni'],
+      ['Nome', 'Cognome', 'Numero patente', 'Categoria', 'Scadenza patente', 'Scadenza CQC', 'Cellulare', 'Email', 'Reparto', 'Prenotazioni'],
       filtered.map((d) => [
         d.nome,
         d.cognome,
         d.numeroPatente,
         d.categoriaPatente,
         d.scadenzaPatente,
+        d.scadenzaCqc || '',
         d.cellulare,
         d.email,
         d.reparto,
@@ -188,6 +189,14 @@ export function DriversView({
                         ) : (
                           <span className="text-[#667085]">Non indicata</span>
                         )}
+                        {d.scadenzaCqc ? (
+                          <div className="mt-1 pt-1 border-t border-[#f2f4f7] text-xs">
+                            <span className="text-[#667085]">CQC: </span>
+                            <span className="font-mono tabular-nums text-[#344054]">
+                              {formatDate(d.scadenzaCqc)}
+                            </span>
+                          </div>
+                        ) : null}
                       </td>
                       <td className="py-3 px-4 font-mono tabular-nums text-[#344054] whitespace-nowrap">
                         {d.cellulare}
@@ -282,6 +291,7 @@ function DriverModal({
   const [numeroPatente, setNumeroPatente] = useState('');
   const [categoriaPatente, setCategoriaPatente] = useState('B');
   const [scadenzaPatente, setScadenzaPatente] = useState('');
+  const [scadenzaCqc, setScadenzaCqc] = useState('');
   const [cellulare, setCellulare] = useState('');
   const [email, setEmail] = useState('');
   const [reparto, setReparto] = useState('');
@@ -296,6 +306,7 @@ function DriverModal({
       setNumeroPatente(initial.numeroPatente);
       setCategoriaPatente(initial.categoriaPatente);
       setScadenzaPatente(initial.scadenzaPatente);
+      setScadenzaCqc(initial.scadenzaCqc || '');
       setCellulare(initial.cellulare);
       setEmail(initial.email);
       setReparto(initial.reparto);
@@ -306,6 +317,7 @@ function DriverModal({
       setNumeroPatente('');
       setCategoriaPatente('B');
       setScadenzaPatente('');
+      setScadenzaCqc('');
       setCellulare('');
       setEmail('');
       setReparto('');
@@ -346,6 +358,7 @@ function DriverModal({
             numeroPatente: numeroPatente.trim().toUpperCase(),
             categoriaPatente: categoriaPatente.trim() || 'B',
             scadenzaPatente,
+            scadenzaCqc: scadenzaCqc || undefined,
             cellulare: cellulare.trim(),
             email: email.trim().toLowerCase(),
             reparto: reparto.trim() || 'Aziendale',
@@ -389,7 +402,15 @@ function DriverModal({
               className={inputClass}
             />
           </Field>
-          <Field label="Reparto">
+          <Field label="Scadenza CQC (opzionale)">
+            <input
+              type="date"
+              value={scadenzaCqc}
+              onChange={(e) => setScadenzaCqc(e.target.value)}
+              className={inputClass}
+            />
+          </Field>
+          <Field label="Reparto / Azienda">
             <input value={reparto} onChange={(e) => setReparto(e.target.value)} className={inputClass} />
           </Field>
           <Field label="Cellulare" required>

@@ -5,20 +5,23 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { User, onAuthStateChanged, signOut } from 'firebase/auth';
-import { Download, FileUp, LogOut, Menu, RefreshCw, ShieldAlert } from 'lucide-react';
+import { Download, FileSpreadsheet, FileUp, LogOut, Menu, RefreshCw, ShieldAlert } from 'lucide-react';
 import {
   AccessRole,
   AciCostInfo,
   AppSection,
   AppUser,
   Booking,
+  ChecklistItem,
   Driver,
   FleetData,
   FuelLevel,
+  FuelLogRecord,
   IncidentRecord,
   InspectionRecord,
   InsuranceRecord,
   MaintenanceRecord,
+  RoadTaxRecord,
   Vehicle,
 } from './types/fleet';
 import { ADMIN_EMAIL, auth } from './lib/firebase';
@@ -28,10 +31,12 @@ import {
   decommissionVehicleDoc,
   deleteAppUserDoc,
   deleteDriverDoc,
+  deleteFuelLogDoc,
   deleteIncidentDoc,
   deleteInspectionDoc,
   deleteInsuranceDoc,
   deleteMaintenanceDoc,
+  deleteRoadTaxDoc,
   deleteVehicleDoc,
   ensureCedAdminDoc,
   importOfficialFlitcoFleet,
@@ -42,15 +47,23 @@ import {
   recordReturnAtomic,
   resolveUserAccess,
   restoreVehicleDoc,
+  setVehicleWorkshopStatus,
   updateVehicleAciDoc,
   upsertAppUserDoc,
   upsertDriverDoc,
+  upsertFuelLogDoc,
   upsertIncidentDoc,
   upsertInspectionDoc,
   upsertInsuranceDoc,
   upsertMaintenanceDoc,
+  upsertRoadTaxDoc,
   upsertVehicleDoc,
 } from './lib/firestoreRepo';
+import {
+  DeadlineRules,
+  buildUnifiedDeadlines,
+  loadDeadlineRules,
+} from './lib/compliance';
 import { createFlitcoRealFleetData } from './data/flitcoFleet';
 import { exportFleetJson } from './lib/storage';
 import { AuthScreen } from './components/AuthScreen';
@@ -66,7 +79,10 @@ import { InsurancesView } from './components/views/InsurancesView';
 import { IncidentsView } from './components/views/IncidentsView';
 import { DecommissionedView } from './components/views/DecommissionedView';
 import { DriversView } from './components/views/DriversView';
+import { DeadlinesView } from './components/views/DeadlinesView';
+import { FuelView } from './components/views/FuelView';
 import { UsersView } from './components/views/UsersView';
+import { ExportContabileModal } from './components/ExportContabileModal';
 
 const SECTION_LABELS: Record<AppSection, string> = {
   panoramica: 'Panoramica',
@@ -76,6 +92,8 @@ const SECTION_LABELS: Record<AppSection, string> = {
   tagliandi: 'Tagliandi',
   revisioni: 'Revisioni',
   assicurazioni: 'Assicurazioni',
+  scadenziario: 'Scadenziario',
+  rifornimenti: 'Rifornimenti',
   incidenti: 'Incidenti',
   dismessi: 'Veicoli dismessi',
   autisti: 'Autisti',
@@ -100,6 +118,8 @@ const EMPTY_FLEET: FleetData = {
   inspections: [],
   insurances: [],
   incidents: [],
+  roadTaxes: [],
+  fuelLogs: [],
 };
 
 export default function App() {
@@ -117,6 +137,8 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [preselectedVehicleId, setPreselectedVehicleId] = useState<string | null>(null);
   const [newBookingTrigger, setNewBookingTrigger] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [deadlineRules, setDeadlineRules] = useState<DeadlineRules>(() => loadDeadlineRules());
   const [toast, setToast] = useState<string | null>(null);
   const [isSmartphone, setIsSmartphone] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false,
@@ -201,11 +223,18 @@ export default function App() {
     }
   }, [accessRole, activeSection]);
 
+  const urgentDeadlinesCount = useMemo(
+    () => buildUnifiedDeadlines(data, deadlineRules).filter((d) => d.stato !== 'ok').length,
+    [data, deadlineRules],
+  );
+
   const counts = useMemo(
     () => ({
       veicoli: data.vehicles.filter((v) => v.stato !== 'dismesso').length,
       prenotazioni: data.bookings.filter((b) => b.stato === 'prenotata' || b.stato === 'in_corso').length,
       storico: data.bookings.filter((b) => b.stato === 'completata' || b.stato === 'annullata').length,
+      scadenziario: urgentDeadlinesCount,
+      rifornimenti: data.fuelLogs.length,
       tagliandi: data.maintenance.length,
       revisioni: data.inspections.length,
       assicurazioni: data.insurances.length,
@@ -214,7 +243,7 @@ export default function App() {
       autisti: data.drivers.length,
       utenti: Math.max(1, appUsers.length),
     }),
-    [data, appUsers],
+    [data, appUsers, urgentDeadlinesCount],
   );
 
   // Controlla se tutti i 9 veicoli reali delle schede PDF sono già presenti
@@ -385,6 +414,7 @@ export default function App() {
       kmRitiro: number;
       carburanteRitiro: FuelLevel;
       noteRitiro: string;
+      checklistRitiro?: ChecklistItem[];
       fotoRitiroIds: string[];
     },
   ) => {
@@ -418,6 +448,7 @@ export default function App() {
       kmConsegna: number;
       carburanteConsegna: FuelLevel;
       noteConsegna: string;
+      checklistConsegna?: ChecklistItem[];
       fotoConsegnaIds: string[];
       segnalazioneTesto?: string;
     },
@@ -478,18 +509,35 @@ export default function App() {
   };
 
   // Office registries
-  const handleSaveMaintenance = async (rec: MaintenanceRecord) => {
+  const handleSaveMaintenance = async (
+    rec: MaintenanceRecord,
+    syncWorkshopStatus?: 'manutenzione' | 'disponibile',
+  ) => {
     if (!canEdit) return;
     const exists = data.maintenance.some((r) => r.id === rec.id);
     try {
       await upsertMaintenanceDoc(rec, !exists);
+      if (syncWorkshopStatus) {
+        await setVehicleWorkshopStatus(rec.vehicleId, syncWorkshopStatus === 'manutenzione');
+      }
       setData((prev) => ({
         ...prev,
         maintenance: exists
           ? prev.maintenance.map((r) => (r.id === rec.id ? rec : r))
           : [rec, ...prev.maintenance],
+        vehicles: syncWorkshopStatus
+          ? prev.vehicles.map((v) =>
+              v.id === rec.vehicleId ? { ...v, stato: syncWorkshopStatus } : v,
+            )
+          : prev.vehicles,
       }));
-      notify('Tagliando salvato.');
+      notify(
+        syncWorkshopStatus === 'manutenzione'
+          ? 'Intervento salvato e veicolo impostato «In officina».'
+          : syncWorkshopStatus === 'disponibile'
+            ? 'Intervento completato e veicolo riportato «Disponibile».'
+            : 'Intervento salvato.',
+      );
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Errore salvataggio tagliando.');
     }
@@ -641,6 +689,70 @@ export default function App() {
       notify('Autista rimosso dall’anagrafica.');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Errore eliminazione autista.');
+    }
+  };
+
+  // Road taxes (Bollo)
+  const handleSaveRoadTax = async (rec: RoadTaxRecord) => {
+    if (!canEdit) return;
+    const exists = data.roadTaxes.some((r) => r.id === rec.id);
+    try {
+      await upsertRoadTaxDoc(rec, !exists);
+      setData((prev) => ({
+        ...prev,
+        roadTaxes: exists
+          ? prev.roadTaxes.map((r) => (r.id === rec.id ? rec : r))
+          : [rec, ...prev.roadTaxes],
+      }));
+      notify('Bollo auto salvato.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Errore salvataggio bollo.');
+    }
+  };
+
+  const handleDeleteRoadTax = async (id: string) => {
+    if (!canEdit) return;
+    try {
+      await deleteRoadTaxDoc(id);
+      setData((prev) => ({
+        ...prev,
+        roadTaxes: prev.roadTaxes.filter((r) => r.id !== id),
+      }));
+      notify('Bollo eliminato.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Errore eliminazione bollo.');
+    }
+  };
+
+  // Fuel logs (Rifornimenti)
+  const handleSaveFuelLog = async (rec: FuelLogRecord) => {
+    if (!user || !canEdit) return;
+    const exists = data.fuelLogs.some((r) => r.id === rec.id);
+    try {
+      await upsertFuelLogDoc(rec, user.uid, !exists);
+      setData((prev) => ({
+        ...prev,
+        fuelLogs: exists
+          ? prev.fuelLogs.map((r) => (r.id === rec.id ? rec : r))
+          : [rec, ...prev.fuelLogs],
+      }));
+      notify('Rifornimento salvato.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Errore salvataggio rifornimento.');
+    }
+  };
+
+  const handleDeleteFuelLog = async (id: string) => {
+    if (!canEdit) return;
+    try {
+      await deleteFuelLogDoc(id);
+      setData((prev) => ({
+        ...prev,
+        fuelLogs: prev.fuelLogs.filter((r) => r.id !== id),
+      }));
+      notify('Rifornimento eliminato.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Errore eliminazione rifornimento.');
     }
   };
 
@@ -866,6 +978,16 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => setExportOpen(true)}
+              title="Export contabile rapido CSV/PDF"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#344054] bg-[#f6f7f9] hover:bg-[#eceff3] rounded-lg transition-colors"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              Export
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 exportFleetJson(data);
                 notify('Backup JSON esportato.');
@@ -918,8 +1040,10 @@ export default function App() {
                   data={data}
                   accessRole={accessRole}
                   canEdit={canEdit}
+                  deadlineRules={deadlineRules}
                   onNavigate={setActiveSection}
                   onOpenNewBooking={openNewBooking}
+                  onOpenExport={() => setExportOpen(true)}
                 />
               ) : null}
 
@@ -993,6 +1117,29 @@ export default function App() {
                 />
               ) : null}
 
+              {activeSection === 'scadenziario' ? (
+                <DeadlinesView
+                  data={data}
+                  rules={deadlineRules}
+                  onRulesChange={setDeadlineRules}
+                  canEdit={canEdit}
+                  onNavigate={setActiveSection}
+                  onSaveRoadTax={handleSaveRoadTax}
+                  onDeleteRoadTax={handleDeleteRoadTax}
+                />
+              ) : null}
+
+              {activeSection === 'rifornimenti' ? (
+                <FuelView
+                  records={data.fuelLogs}
+                  vehicles={data.vehicles}
+                  drivers={data.drivers}
+                  canEdit={canEdit}
+                  onSave={handleSaveFuelLog}
+                  onDelete={handleDeleteFuelLog}
+                />
+              ) : null}
+
               {activeSection === 'incidenti' ? (
                 <IncidentsView
                   records={data.incidents}
@@ -1035,6 +1182,12 @@ export default function App() {
           )}
         </main>
       </div>
+
+      <ExportContabileModal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        data={data}
+      />
 
       {toast ? (
         <div

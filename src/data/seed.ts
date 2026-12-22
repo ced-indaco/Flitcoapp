@@ -16,6 +16,8 @@ function shiftDateTime(days: number, hour: number, minute = 0): string {
 
 export function createSeedData(): FleetData {
   return {
+    roadTaxes: [],
+    fuelLogs: [],
     vehicles: [
       {
         id: 'veh-fiat-500e',

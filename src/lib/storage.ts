@@ -21,6 +21,8 @@ export function loadFleetData(): FleetData {
       inspections: Array.isArray(parsed.inspections) ? parsed.inspections : seed.inspections,
       insurances: Array.isArray(parsed.insurances) ? parsed.insurances : seed.insurances,
       incidents: Array.isArray(parsed.incidents) ? parsed.incidents : seed.incidents,
+      roadTaxes: Array.isArray(parsed.roadTaxes) ? parsed.roadTaxes : seed.roadTaxes,
+      fuelLogs: Array.isArray(parsed.fuelLogs) ? parsed.fuelLogs : seed.fuelLogs,
     };
   } catch {
     return createSeedData();

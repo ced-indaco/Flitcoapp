@@ -1,31 +1,30 @@
 import React, { useMemo } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, FileSpreadsheet } from 'lucide-react';
 import { AccessRole, AppSection, FleetData } from '../../types/fleet';
-import { daysUntil, formatDate, formatDateTime, formatKm } from '../../lib/format';
+import {
+  DEADLINE_CATEGORY_LABELS,
+  DeadlineRules,
+  buildUnifiedDeadlines,
+} from '../../lib/compliance';
+import { formatDate, formatDateTime, formatKm } from '../../lib/format';
 import { StatusText, VehicleThumb, btnPrimaryClass, btnSecondaryClass } from '../ui';
-
-interface DeadlineItem {
-  id: string;
-  section: AppSection;
-  tipo: string;
-  titolo: string;
-  data: string;
-  days: number;
-  dettaglio: string;
-}
 
 export function OverviewView({
   data,
   accessRole,
   canEdit,
+  deadlineRules,
   onNavigate,
   onOpenNewBooking,
+  onOpenExport,
 }: {
   data: FleetData;
   accessRole: AccessRole;
   canEdit: boolean;
+  deadlineRules: DeadlineRules;
   onNavigate: (section: AppSection) => void;
   onOpenNewBooking: () => void;
+  onOpenExport?: () => void;
 }) {
   const activeVehicles = useMemo(
     () => data.vehicles.filter((v) => v.stato !== 'dismesso'),
@@ -33,6 +32,7 @@ export function OverviewView({
   );
   const availableCount = activeVehicles.filter((v) => v.stato === 'disponibile').length;
   const inUseCount = activeVehicles.filter((v) => v.stato === 'in_uso').length;
+  const inWorkshopCount = activeVehicles.filter((v) => v.stato === 'manutenzione').length;
   const activeBookings = useMemo(
     () =>
       data.bookings
@@ -48,80 +48,12 @@ export function OverviewView({
   const vehicleMap = useMemo(() => new Map(data.vehicles.map((v) => [v.id, v])), [data.vehicles]);
   const driverMap = useMemo(() => new Map(data.drivers.map((d) => [d.id, d])), [data.drivers]);
 
-  const deadlines = useMemo<DeadlineItem[]>(() => {
-    const items: DeadlineItem[] = [];
+  const urgentDeadlines = useMemo(
+    () => buildUnifiedDeadlines(data, deadlineRules).filter((d) => d.stato !== 'ok'),
+    [data, deadlineRules],
+  );
 
-    for (const rev of data.inspections) {
-      const v = vehicleMap.get(rev.vehicleId);
-      if (!v || v.stato === 'dismesso') continue;
-      const days = daysUntil(rev.dataScadenza);
-      if (days !== null && days <= 45) {
-        items.push({
-          id: `rev-${rev.id}`,
-          section: 'revisioni',
-          tipo: 'Revisione',
-          titolo: `${v.marca} ${v.modello} · ${v.targa}`,
-          data: rev.dataScadenza,
-          days,
-          dettaglio: rev.centro,
-        });
-      }
-    }
-
-    for (const ins of data.insurances) {
-      const v = vehicleMap.get(ins.vehicleId);
-      if (!v || v.stato === 'dismesso') continue;
-      const days = daysUntil(ins.dataScadenza);
-      if (days !== null && days <= 45) {
-        items.push({
-          id: `ins-${ins.id}`,
-          section: 'assicurazioni',
-          tipo: 'Assicurazione',
-          titolo: `${v.marca} ${v.modello} · ${v.targa}`,
-          data: ins.dataScadenza,
-          days,
-          dettaglio: `${ins.compagnia} (${ins.numeroPolizza})`,
-        });
-      }
-    }
-
-    for (const mnt of data.maintenance) {
-      if (mnt.stato === 'completato') continue;
-      const v = vehicleMap.get(mnt.vehicleId);
-      if (!v || v.stato === 'dismesso') continue;
-      const days = daysUntil(mnt.data);
-      if (days !== null && days <= 45) {
-        items.push({
-          id: `mnt-${mnt.id}`,
-          section: 'tagliandi',
-          tipo: 'Tagliando',
-          titolo: `${v.marca} ${v.modello} · ${v.targa}`,
-          data: mnt.data,
-          days,
-          dettaglio: mnt.officina,
-        });
-      }
-    }
-
-    for (const drv of data.drivers) {
-      const days = daysUntil(drv.scadenzaPatente);
-      if (days !== null && days <= 45) {
-        items.push({
-          id: `drv-${drv.id}`,
-          section: 'autisti',
-          tipo: 'Patente',
-          titolo: `${drv.nome} ${drv.cognome}`,
-          data: drv.scadenzaPatente,
-          days,
-          dettaglio: `Patente ${drv.numeroPatente}`,
-        });
-      }
-    }
-
-    return items.sort((a, b) => a.days - b.days);
-  }, [data.inspections, data.insurances, data.maintenance, data.drivers, vehicleMap]);
-
-  const overdueCount = deadlines.filter((d) => d.days < 0).length;
+  const overdueCount = urgentDeadlines.filter((d) => d.stato === 'scaduto').length;
 
   return (
     <div className="space-y-8">
@@ -136,7 +68,13 @@ export function OverviewView({
               : 'Stato dei veicoli aziendali, prenotazioni attive, scadenze di ufficio e segnalazioni aperte.'}
           </p>
         </div>
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {onOpenExport ? (
+            <button type="button" onClick={onOpenExport} className={btnSecondaryClass}>
+              <FileSpreadsheet className="w-4 h-4" />
+              Export contabile
+            </button>
+          ) : null}
           <button type="button" onClick={() => onNavigate('veicoli')} className={btnSecondaryClass}>
             Vedi veicoli
           </button>
@@ -157,6 +95,7 @@ export function OverviewView({
           </p>
           <p className="text-xs text-[#667085] mt-1.5">
             {availableCount} disponibili · {inUseCount} in uso
+            {inWorkshopCount > 0 ? ` · ${inWorkshopCount} in officina` : ''}
           </p>
         </div>
         <div className="p-5">
@@ -169,19 +108,27 @@ export function OverviewView({
             {activeBookings.filter((b) => b.stato === 'prenotata').length} programmate
           </p>
         </div>
-        <div className="p-5">
-          <p className="text-xs font-medium text-[#5b6472]">Scadenze entro 45 gg</p>
+        <button
+          type="button"
+          onClick={() => onNavigate('scadenziario')}
+          className="p-5 text-left hover:bg-[#fafbfc] transition-colors"
+        >
+          <p className="text-xs font-medium text-[#5b6472]">Scadenze semaforo</p>
           <p
             className={`text-3xl font-bold font-mono tabular-nums mt-1.5 ${
-              overdueCount > 0 ? 'text-[#b91c1c]' : 'text-[#111827]'
+              overdueCount > 0
+                ? 'text-[#b91c1c]'
+                : urgentDeadlines.length > 0
+                  ? 'text-[#b45309]'
+                  : 'text-[#15803d]'
             }`}
           >
-            {deadlines.length}
+            {urgentDeadlines.length}
           </p>
           <p className="text-xs text-[#667085] mt-1.5">
             {overdueCount > 0 ? `${overdueCount} scadute da gestire` : 'Nessuna scadenza arretrata'}
           </p>
-        </div>
+        </button>
         <div className="p-5">
           <p className="text-xs font-medium text-[#5b6472]">Incidenti e segnalazioni</p>
           <p
@@ -203,7 +150,7 @@ export function OverviewView({
           <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-[#e4e7ec]">
             <div>
               <h3 className="text-base font-semibold text-[#111827]">Prenotazioni in corso e prossime</h3>
-              <p className="text-xs text-[#5b6472] mt-0.5">Flusso dal ritiro alla consegna con controllo foto</p>
+              <p className="text-xs text-[#5b6472] mt-0.5">Flusso dal ritiro alla consegna con checklist e foto</p>
             </div>
             <button
               type="button"
@@ -275,35 +222,38 @@ export function OverviewView({
           <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-[#e4e7ec]">
             <div>
               <h3 className="text-base font-semibold text-[#111827]">Scadenze imminenti</h3>
-              <p className="text-xs text-[#5b6472] mt-0.5">Revisioni, polizze, tagliandi e patenti</p>
+              <p className="text-xs text-[#5b6472] mt-0.5">Revisioni, polizze, bollo, tagliandi, patenti e CQC</p>
             </div>
             <button
               type="button"
-              onClick={() => onNavigate('revisioni')}
+              onClick={() => onNavigate('scadenziario')}
               className="inline-flex items-center gap-1 text-xs font-semibold text-[#1d4ed8] hover:text-[#1e40af] whitespace-nowrap shrink-0"
             >
               Apri
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
-          {deadlines.length === 0 ? (
+          {urgentDeadlines.length === 0 ? (
             <div className="px-5 py-10 text-center">
-              <p className="text-sm text-[#5b6472]">Nessuna scadenza prevista nei prossimi 45 giorni.</p>
+              <p className="text-sm text-[#5b6472]">Nessuna scadenza urgente rispetto alle soglie impostate.</p>
             </div>
           ) : (
             <div className="divide-y divide-[#e4e7ec]">
-              {deadlines.slice(0, 6).map((item) => (
+              {urgentDeadlines.slice(0, 6).map((item) => (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => onNavigate(item.section)}
+                  onClick={() => onNavigate(item.targetSection)}
                   className="w-full text-left flex items-start justify-between gap-3 px-5 py-3.5 hover:bg-[#fafbfc] transition-colors"
                 >
                   <div className="min-w-0">
-                    <p className="text-xs font-medium text-[#5b6472]">
-                      {item.tipo} · {item.dettaglio}
+                    <p className="text-xs font-medium text-[#5b6472] truncate">
+                      {DEADLINE_CATEGORY_LABELS[item.categoria]} · {item.sottotitolo}
                     </p>
-                    <p className="text-sm font-semibold text-[#111827] mt-0.5 truncate">{item.titolo}</p>
+                    <p className="text-sm font-semibold text-[#111827] mt-0.5 truncate">
+                      {item.titolo}
+                      {item.targa ? ` · ${item.targa}` : ''}
+                    </p>
                   </div>
                   <div className="text-right shrink-0">
                     <StatusText
@@ -314,10 +264,10 @@ export function OverviewView({
                             ? 'Oggi'
                             : `Tra ${item.days} gg`
                       }
-                      tone={item.days <= 0 ? 'danger' : 'warn'}
+                      tone={item.stato === 'scaduto' ? 'danger' : 'warn'}
                     />
                     <p className="text-xs font-mono tabular-nums text-[#667085] mt-0.5">
-                      {formatDate(item.data)}
+                      {formatDate(item.dataScadenza)}
                     </p>
                   </div>
                 </button>

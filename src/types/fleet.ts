@@ -9,6 +9,8 @@ export type AppSection =
   | 'incidenti'
   | 'dismessi'
   | 'autisti'
+  | 'scadenziario'
+  | 'rifornimenti'
   | 'utenti';
 
 export type AccessRole = 'base' | 'prenotazioni' | 'gestione' | 'admin';
@@ -104,6 +106,7 @@ export interface Driver {
   numeroPatente: string;
   categoriaPatente: string;
   scadenzaPatente: string;
+  scadenzaCqc?: string;
   cellulare: string;
   email: string;
   reparto: string;
@@ -114,6 +117,13 @@ export interface Driver {
 export type BookingStatus = 'prenotata' | 'in_corso' | 'completata' | 'annullata';
 
 export type FuelLevel = '1/4' | '1/2' | '3/4' | 'Pieno' | 'Riserva';
+
+export type ChecklistOutcome = 'ok' | 'ko' | 'nd';
+
+export interface ChecklistItem {
+  label: string;
+  esito: ChecklistOutcome;
+}
 
 export interface Booking {
   id: string;
@@ -129,12 +139,14 @@ export interface Booking {
   kmRitiro?: number;
   carburanteRitiro?: FuelLevel;
   noteRitiro?: string;
+  checklistRitiro?: ChecklistItem[];
   fotoRitiroIds: string[];
   // Consegna
   dataConsegnaEffettiva?: string;
   kmConsegna?: number;
   carburanteConsegna?: FuelLevel;
   noteConsegna?: string;
+  checklistConsegna?: ChecklistItem[];
   fotoConsegnaIds: string[];
   // Segnalazione alla consegna
   segnalazioneTesto?: string;
@@ -142,6 +154,7 @@ export interface Booking {
 }
 
 export type MaintenanceStatus = 'programmato' | 'completato';
+export type MaintenanceType = 'ordinaria' | 'straordinaria';
 
 export interface MaintenanceRecord {
   id: string;
@@ -154,6 +167,11 @@ export interface MaintenanceRecord {
   descrizione: string;
   costo: number;
   stato: MaintenanceStatus;
+  tipoIntervento?: MaintenanceType;
+  giorniFermo?: number;
+  dataInizioFermo?: string;
+  dataFineFermo?: string;
+  centroCosto?: string;
   fatturaRef?: string;
   note?: string;
 }
@@ -219,6 +237,36 @@ export interface PhotoRecord {
   createdAt: string;
 }
 
+export type RoadTaxStatus = 'da_pagare' | 'pagato';
+
+export interface RoadTaxRecord {
+  id: string;
+  vehicleId: string;
+  annoRiferimento: number;
+  dataScadenza: string;
+  dataPagamento?: string;
+  importo: number;
+  regione?: string;
+  stato: RoadTaxStatus;
+  note?: string;
+}
+
+export interface FuelLogRecord {
+  id: string;
+  vehicleId: string;
+  driverId?: string;
+  data: string;
+  km: number;
+  litri: number;
+  importoTotale: number;
+  prezzoAlLitro: number;
+  pienoCompleto: boolean;
+  cartaCarburante?: string;
+  stazione?: string;
+  centroCosto?: string;
+  note?: string;
+}
+
 export interface FleetData {
   vehicles: Vehicle[];
   drivers: Driver[];
@@ -227,4 +275,6 @@ export interface FleetData {
   inspections: InspectionRecord[];
   insurances: InsuranceRecord[];
   incidents: IncidentRecord[];
+  roadTaxes: RoadTaxRecord[];
+  fuelLogs: FuelLogRecord[];
 }

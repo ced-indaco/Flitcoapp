@@ -96,6 +96,18 @@ service cloud.firestore {
         && (data[field].size() == 0 || (data[field][0] is string && data[field][0].size() <= 128));
     }
 
+    function isOptionalChecklist(data, field) {
+      return !(field in data)
+        || (data[field] is list
+          && data[field].size() <= 10
+          && (data[field].size() == 0 || (
+            data[field][0] is map
+            && data[field][0].keys().hasOnly(['label', 'esito'])
+            && isNonEmptyString(data[field][0].label, 120)
+            && data[field][0].esito in ['ok', 'ko', 'nd']
+          )));
+    }
+
     function isValidVehicleImage(data) {
       return !('immagineUrl' in data)
         || (data.immagineUrl is string
@@ -189,7 +201,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'nome', 'cognome', 'numeroPatente', 'categoriaPatente',
-          'scadenzaPatente', 'cellulare', 'email', 'reparto', 'note',
+          'scadenzaPatente', 'scadenzaCqc', 'cellulare', 'email', 'reparto', 'note',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
@@ -198,6 +210,7 @@ service cloud.firestore {
         && isNonEmptyString(data.numeroPatente, 40)
         && isNonEmptyString(data.categoriaPatente, 20)
         && isOptionalString(data, 'scadenzaPatente', 32)
+        && isOptionalString(data, 'scadenzaCqc', 32)
         && isNonEmptyString(data.cellulare, 40)
         && isNonEmptyString(data.email, 160)
         && isNonEmptyString(data.reparto, 80)
@@ -215,8 +228,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'vehicleId', 'driverId', 'dataInizio', 'dataFine',
           'destinazione', 'motivo', 'stato',
-          'dataRitiroEffettiva', 'kmRitiro', 'carburanteRitiro', 'noteRitiro', 'fotoRitiroIds',
-          'dataConsegnaEffettiva', 'kmConsegna', 'carburanteConsegna', 'noteConsegna', 'fotoConsegnaIds',
+          'dataRitiroEffettiva', 'kmRitiro', 'carburanteRitiro', 'noteRitiro', 'checklistRitiro', 'fotoRitiroIds',
+          'dataConsegnaEffettiva', 'kmConsegna', 'carburanteConsegna', 'noteConsegna', 'checklistConsegna', 'fotoConsegnaIds',
           'segnalazioneTesto', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
@@ -231,11 +244,13 @@ service cloud.firestore {
         && isOptionalInt(data, 'kmRitiro', 0, 2000000)
         && (!('carburanteRitiro' in data) || data.carburanteRitiro in ['Riserva', '1/4', '1/2', '3/4', 'Pieno'])
         && isOptionalString(data, 'noteRitiro', 1000)
+        && isOptionalChecklist(data, 'checklistRitiro')
         && isBoundedPhotoIdList(data, 'fotoRitiroIds')
         && isOptionalString(data, 'dataConsegnaEffettiva', 32)
         && isOptionalInt(data, 'kmConsegna', 0, 2000000)
         && (!('carburanteConsegna' in data) || data.carburanteConsegna in ['Riserva', '1/4', '1/2', '3/4', 'Pieno'])
         && isOptionalString(data, 'noteConsegna', 1000)
+        && isOptionalChecklist(data, 'checklistConsegna')
         && isBoundedPhotoIdList(data, 'fotoConsegnaIds')
         && isOptionalString(data, 'segnalazioneTesto', 1000)
         && data.createdAt is timestamp
@@ -249,8 +264,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'vehicleId', 'data', 'km', 'prossimoKm', 'prossimaData',
-          'officina', 'descrizione', 'costo', 'stato', 'fatturaRef', 'note',
-          'createdAt', 'updatedAt'
+          'officina', 'descrizione', 'costo', 'stato',
+          'tipoIntervento', 'giorniFermo', 'dataInizioFermo', 'dataFineFermo', 'centroCosto',
+          'fatturaRef', 'note', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.vehicleId)
         && isNonEmptyString(data.data, 32)
@@ -261,6 +277,11 @@ service cloud.firestore {
         && isNonEmptyString(data.descrizione, 500)
         && data.costo is number && data.costo >= 0 && data.costo <= 200000
         && data.stato in ['programmato', 'completato']
+        && (!('tipoIntervento' in data) || data.tipoIntervento in ['ordinaria', 'straordinaria'])
+        && isOptionalInt(data, 'giorniFermo', 0, 365)
+        && isOptionalString(data, 'dataInizioFermo', 32)
+        && isOptionalString(data, 'dataFineFermo', 32)
+        && isOptionalString(data, 'centroCosto', 80)
         && isOptionalString(data, 'fatturaRef', 100)
         && isOptionalString(data, 'note', 600)
         && data.createdAt is timestamp
@@ -339,6 +360,53 @@ service cloud.firestore {
         && (!('constatazioneAmichevole' in data) || data.constatazioneAmichevole is bool)
         && data.stato in ['aperta', 'in_gestione', 'chiusa']
         && isOptionalString(data, 'noteUfficio', 1000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoadTax(data) {
+      return data.keys().hasAll([
+          'vehicleId', 'annoRiferimento', 'dataScadenza', 'importo', 'stato', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'vehicleId', 'annoRiferimento', 'dataScadenza', 'dataPagamento',
+          'importo', 'regione', 'stato', 'note', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.vehicleId)
+        && data.annoRiferimento is int && data.annoRiferimento >= 2000 && data.annoRiferimento <= 2100
+        && isNonEmptyString(data.dataScadenza, 32)
+        && isOptionalString(data, 'dataPagamento', 32)
+        && data.importo is number && data.importo >= 0 && data.importo <= 20000
+        && isOptionalString(data, 'regione', 80)
+        && data.stato in ['da_pagare', 'pagato']
+        && isOptionalString(data, 'note', 600)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFuelLog(data) {
+      return data.keys().hasAll([
+          'ownerId', 'vehicleId', 'data', 'km', 'litri', 'importoTotale',
+          'prezzoAlLitro', 'pienoCompleto', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'vehicleId', 'driverId', 'data', 'km', 'litri',
+          'importoTotale', 'prezzoAlLitro', 'pienoCompleto', 'cartaCarburante',
+          'stazione', 'centroCosto', 'note', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.vehicleId)
+        && (!('driverId' in data) || isValidId(data.driverId))
+        && isNonEmptyString(data.data, 32)
+        && data.km is int && data.km >= 0 && data.km <= 2000000
+        && data.litri is number && data.litri > 0 && data.litri <= 1000
+        && data.importoTotale is number && data.importoTotale >= 0 && data.importoTotale <= 5000
+        && data.prezzoAlLitro is number && data.prezzoAlLitro >= 0 && data.prezzoAlLitro <= 20
+        && data.pienoCompleto is bool
+        && isOptionalString(data, 'cartaCarburante', 60)
+        && isOptionalString(data, 'stazione', 120)
+        && isOptionalString(data, 'centroCosto', 80)
+        && isOptionalString(data, 'note', 600)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -501,6 +569,45 @@ service cloud.firestore {
       allow update: if isGestione()
         && isValidId(recordId)
         && isValidIncident(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().vehicleId == existing().vehicleId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isGestione() && isValidId(recordId);
+    }
+
+    // Collection: road_taxes (Bollo — hidden from Prenotazioni)
+    match /road_taxes/{recordId} {
+      allow get: if isFullReader() && isValidId(recordId);
+      allow list: if isFullReader();
+      allow create: if isGestione()
+        && isValidId(recordId)
+        && isValidRoadTax(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/vehicles/$(incoming().vehicleId));
+      allow update: if isGestione()
+        && isValidId(recordId)
+        && isValidRoadTax(incoming())
+        && incoming().vehicleId == existing().vehicleId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isGestione() && isValidId(recordId);
+    }
+
+    // Collection: fuel_logs (Rifornimenti — hidden from Prenotazioni)
+    match /fuel_logs/{recordId} {
+      allow get: if isFullReader() && isValidId(recordId);
+      allow list: if isFullReader();
+      allow create: if isGestione()
+        && isValidId(recordId)
+        && isValidFuelLog(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/vehicles/$(incoming().vehicleId));
+      allow update: if isGestione()
+        && isValidId(recordId)
+        && isValidFuelLog(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().vehicleId == existing().vehicleId
         && incoming().createdAt == existing().createdAt

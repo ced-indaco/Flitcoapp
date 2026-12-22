@@ -270,6 +270,19 @@ export function HistoryView({
                 {selected.noteRitiro ? (
                   <p className="text-xs text-[#5b6472] mt-1.5">{selected.noteRitiro}</p>
                 ) : null}
+                {selected.checklistRitiro && selected.checklistRitiro.length > 0 ? (
+                  <div className="mt-2.5 pt-2 border-t border-[#e4e7ec] space-y-1">
+                    {selected.checklistRitiro.map((item) => (
+                      <div key={item.label} className="flex items-center justify-between text-[11px]">
+                        <span className="text-[#475467]">{item.label}</span>
+                        <StatusText
+                          label={item.esito === 'ko' ? 'KO' : item.esito === 'ok' ? 'OK' : 'N/D'}
+                          tone={item.esito === 'ko' ? 'danger' : item.esito === 'ok' ? 'ok' : 'neutral'}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
               </div>
               <div>
                 <p className="text-xs font-semibold text-[#5b6472]">Consegna</p>
@@ -281,6 +294,19 @@ export function HistoryView({
                 </p>
                 {selected.noteConsegna ? (
                   <p className="text-xs text-[#5b6472] mt-1.5">{selected.noteConsegna}</p>
+                ) : null}
+                {selected.checklistConsegna && selected.checklistConsegna.length > 0 ? (
+                  <div className="mt-2.5 pt-2 border-t border-[#e4e7ec] space-y-1">
+                    {selected.checklistConsegna.map((item) => (
+                      <div key={item.label} className="flex items-center justify-between text-[11px]">
+                        <span className="text-[#475467]">{item.label}</span>
+                        <StatusText
+                          label={item.esito === 'ko' ? 'KO' : item.esito === 'ok' ? 'OK' : 'N/D'}
+                          tone={item.esito === 'ko' ? 'danger' : item.esito === 'ok' ? 'ok' : 'neutral'}
+                        />
+                      </div>
+                    ))}
+                  </div>
                 ) : null}
               </div>
             </div>

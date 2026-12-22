@@ -16,13 +16,16 @@ import {
   AciCostInfo,
   AppUser,
   Booking,
+  ChecklistItem,
   Driver,
   FleetData,
   FuelLevel,
+  FuelLogRecord,
   IncidentRecord,
   InspectionRecord,
   InsuranceRecord,
   MaintenanceRecord,
+  RoadTaxRecord,
   Vehicle,
 } from '../types/fleet';
 import { ADMIN_EMAIL, OperationType, db, handleFirestoreError } from './firebase';
@@ -129,6 +132,14 @@ function serializeVehicle(v: Vehicle, isCreate: boolean): Record<string, unknown
   });
 }
 
+function sanitizeChecklist(items?: ChecklistItem[]): ChecklistItem[] | undefined {
+  if (!Array.isArray(items)) return undefined;
+  return items.slice(0, 10).map((it) => ({
+    label: clip(it.label, 120) || 'Controllo',
+    esito: it.esito === 'ok' || it.esito === 'ko' ? it.esito : 'nd',
+  }));
+}
+
 function serializeDriver(d: Driver, ownerId: string, isCreate: boolean): Record<string, unknown> {
   return cleanObject({
     ownerId: sanitizeId(ownerId),
@@ -137,6 +148,7 @@ function serializeDriver(d: Driver, ownerId: string, isCreate: boolean): Record<
     numeroPatente: clip(d.numeroPatente.toUpperCase(), 40) || 'ND',
     categoriaPatente: clip(d.categoriaPatente, 20) || 'B',
     scadenzaPatente: clip(d.scadenzaPatente, 32),
+    scadenzaCqc: clip(d.scadenzaCqc, 32),
     cellulare: clip(d.cellulare, 40) || '-',
     email: clip(d.email.toLowerCase(), 160) || '-',
     reparto: clip(d.reparto, 80) || 'Aziendale',
@@ -160,11 +172,13 @@ function serializeBooking(b: Booking, ownerId: string, isCreate: boolean): Recor
     kmRitiro: b.kmRitiro !== undefined ? Math.round(Math.max(0, b.kmRitiro)) : undefined,
     carburanteRitiro: b.carburanteRitiro,
     noteRitiro: clip(b.noteRitiro, 1000),
+    checklistRitiro: sanitizeChecklist(b.checklistRitiro),
     fotoRitiroIds: (b.fotoRitiroIds || []).slice(0, 12).map(sanitizeId),
     dataConsegnaEffettiva: clip(b.dataConsegnaEffettiva, 32),
     kmConsegna: b.kmConsegna !== undefined ? Math.round(Math.max(0, b.kmConsegna)) : undefined,
     carburanteConsegna: b.carburanteConsegna,
     noteConsegna: clip(b.noteConsegna, 1000),
+    checklistConsegna: sanitizeChecklist(b.checklistConsegna),
     fotoConsegnaIds: (b.fotoConsegnaIds || []).slice(0, 12).map(sanitizeId),
     segnalazioneTesto: clip(b.segnalazioneTesto, 1000),
     ...(isCreate ? { createdAt: serverTimestamp() } : {}),
@@ -186,8 +200,57 @@ function serializeMaintenance(m: MaintenanceRecord, isCreate: boolean): Record<s
     descrizione: clip(m.descrizione, 500) || 'Tagliando',
     costo: Math.max(0, Math.min(200000, Number(m.costo) || 0)),
     stato: m.stato,
+    tipoIntervento: m.tipoIntervento || 'ordinaria',
+    giorniFermo:
+      m.giorniFermo !== undefined && Number.isFinite(m.giorniFermo)
+        ? Math.round(Math.max(0, Math.min(365, m.giorniFermo)))
+        : undefined,
+    dataInizioFermo: clip(m.dataInizioFermo, 32),
+    dataFineFermo: clip(m.dataFineFermo, 32),
+    centroCosto: clip(m.centroCosto, 80),
     fatturaRef: clip(m.fatturaRef, 100),
     note: clip(m.note, 600),
+    ...(isCreate ? { createdAt: serverTimestamp() } : {}),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+function serializeRoadTax(r: RoadTaxRecord, isCreate: boolean): Record<string, unknown> {
+  return cleanObject({
+    vehicleId: sanitizeId(r.vehicleId),
+    annoRiferimento: Math.round(Math.min(2100, Math.max(2000, Number(r.annoRiferimento) || new Date().getFullYear()))),
+    dataScadenza: clip(r.dataScadenza, 32) || new Date().toISOString().slice(0, 10),
+    dataPagamento: clip(r.dataPagamento, 32),
+    importo: Math.max(0, Math.min(20000, Number(r.importo) || 0)),
+    regione: clip(r.regione, 80),
+    stato: r.stato,
+    note: clip(r.note, 600),
+    ...(isCreate ? { createdAt: serverTimestamp() } : {}),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+function serializeFuelLog(r: FuelLogRecord, ownerId: string, isCreate: boolean): Record<string, unknown> {
+  const litri = Math.max(0.01, Math.min(1000, Number(r.litri) || 1));
+  const importoTotale = Math.max(0, Math.min(5000, Number(r.importoTotale) || 0));
+  const prezzoAlLitro =
+    Number.isFinite(r.prezzoAlLitro) && r.prezzoAlLitro > 0
+      ? Math.min(20, Number(r.prezzoAlLitro.toFixed(3)))
+      : Number(Math.min(20, importoTotale / litri).toFixed(3));
+  return cleanObject({
+    ownerId: sanitizeId(ownerId),
+    vehicleId: sanitizeId(r.vehicleId),
+    driverId: r.driverId ? sanitizeId(r.driverId) : undefined,
+    data: clip(r.data, 32) || new Date().toISOString().slice(0, 10),
+    km: Math.round(Math.max(0, Math.min(2000000, Number(r.km) || 0))),
+    litri: Number(litri.toFixed(2)),
+    importoTotale: Number(importoTotale.toFixed(2)),
+    prezzoAlLitro,
+    pienoCompleto: Boolean(r.pienoCompleto),
+    cartaCarburante: clip(r.cartaCarburante, 60),
+    stazione: clip(r.stazione, 120),
+    centroCosto: clip(r.centroCosto, 80),
+    note: clip(r.note, 600),
     ...(isCreate ? { createdAt: serverTimestamp() } : {}),
     updatedAt: serverTimestamp(),
   });
@@ -411,15 +474,18 @@ export async function deleteAppUserDoc(email: string): Promise<void> {
  */
 export async function loadAllFleetData(): Promise<FleetData> {
   try {
-    const [vehSnap, drvSnap, bkgSnap, mntSnap, revSnap, insSnap, incSnap] = await Promise.all([
-      getDocs(query(collection(db, 'vehicles'), limit(200))),
-      getDocs(query(collection(db, 'drivers'), limit(300))),
-      getDocs(query(collection(db, 'bookings'), limit(400))),
-      getDocs(query(collection(db, 'maintenance'), limit(300))),
-      getDocs(query(collection(db, 'inspections'), limit(200))),
-      getDocs(query(collection(db, 'insurances'), limit(200))),
-      getDocs(query(collection(db, 'incidents'), limit(300))),
-    ]);
+    const [vehSnap, drvSnap, bkgSnap, mntSnap, revSnap, insSnap, incSnap, taxSnap, fuelSnap] =
+      await Promise.all([
+        getDocs(query(collection(db, 'vehicles'), limit(200))),
+        getDocs(query(collection(db, 'drivers'), limit(300))),
+        getDocs(query(collection(db, 'bookings'), limit(400))),
+        getDocs(query(collection(db, 'maintenance'), limit(300))),
+        getDocs(query(collection(db, 'inspections'), limit(200))),
+        getDocs(query(collection(db, 'insurances'), limit(200))),
+        getDocs(query(collection(db, 'incidents'), limit(300))),
+        getDocs(query(collection(db, 'road_taxes'), limit(200))),
+        getDocs(query(collection(db, 'fuel_logs'), limit(400))),
+      ]);
 
     return {
       vehicles: vehSnap.docs.map((d) => {
@@ -469,6 +535,14 @@ export async function loadAllFleetData(): Promise<FleetData> {
           fotoIds: Array.isArray(raw.fotoIds) ? raw.fotoIds : [],
         };
       }),
+      roadTaxes: taxSnap.docs.map((d) => ({
+        ...(d.data() as Omit<RoadTaxRecord, 'id'>),
+        id: d.id,
+      })),
+      fuelLogs: fuelSnap.docs.map((d) => ({
+        ...(d.data() as Omit<FuelLogRecord, 'id'>),
+        id: d.id,
+      })),
     };
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'fleet');
@@ -519,6 +593,8 @@ export async function loadBookingOnlyData(): Promise<FleetData> {
       inspections: [],
       insurances: [],
       incidents: [],
+      roadTaxes: [],
+      fuelLogs: [],
     };
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'bookings_scope');
@@ -747,6 +823,7 @@ export async function recordPickupAtomic(
     kmRitiro: number;
     carburanteRitiro: FuelLevel;
     noteRitiro: string;
+    checklistRitiro?: ChecklistItem[];
     fotoRitiroIds: string[];
   },
 ): Promise<void> {
@@ -760,6 +837,7 @@ export async function recordPickupAtomic(
         kmRitiro: Math.round(Math.max(0, payload.kmRitiro)),
         carburanteRitiro: payload.carburanteRitiro,
         noteRitiro: clip(payload.noteRitiro, 1000),
+        checklistRitiro: sanitizeChecklist(payload.checklistRitiro),
         fotoRitiroIds: payload.fotoRitiroIds.slice(0, 12).map(sanitizeId),
         updatedAt: serverTimestamp(),
       }),
@@ -785,6 +863,7 @@ export async function recordReturnAtomic(
     kmConsegna: number;
     carburanteConsegna: FuelLevel;
     noteConsegna: string;
+    checklistConsegna?: ChecklistItem[];
     fotoConsegnaIds: string[];
     segnalazioneTesto?: string;
   },
@@ -800,6 +879,7 @@ export async function recordReturnAtomic(
         kmConsegna: Math.round(Math.max(0, payload.kmConsegna)),
         carburanteConsegna: payload.carburanteConsegna,
         noteConsegna: clip(payload.noteConsegna, 1000),
+        checklistConsegna: sanitizeChecklist(payload.checklistConsegna),
         fotoConsegnaIds: payload.fotoConsegnaIds.slice(0, 12).map(sanitizeId),
         segnalazioneTesto: clip(payload.segnalazioneTesto, 1000),
         updatedAt: serverTimestamp(),
@@ -949,5 +1029,77 @@ export async function deleteIncidentDoc(id: string): Promise<void> {
     await deleteDoc(doc(db, 'incidents', sanitizeId(id)));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `incidents/${id}`);
+  }
+}
+
+// Road Taxes (Bollo)
+export async function upsertRoadTaxDoc(r: RoadTaxRecord, isCreate: boolean): Promise<void> {
+  const id = sanitizeId(r.id);
+  try {
+    if (isCreate) {
+      await setDoc(doc(db, 'road_taxes', id), serializeRoadTax(r, true));
+    } else {
+      await updateDoc(doc(db, 'road_taxes', id), serializeRoadTax(r, false));
+    }
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      isCreate ? OperationType.CREATE : OperationType.UPDATE,
+      `road_taxes/${id}`,
+    );
+  }
+}
+
+export async function deleteRoadTaxDoc(id: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'road_taxes', sanitizeId(id)));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `road_taxes/${id}`);
+  }
+}
+
+// Fuel Logs (Rifornimenti)
+export async function upsertFuelLogDoc(
+  r: FuelLogRecord,
+  ownerId: string,
+  isCreate: boolean,
+): Promise<void> {
+  const id = sanitizeId(r.id);
+  try {
+    if (isCreate) {
+      await setDoc(doc(db, 'fuel_logs', id), serializeFuelLog(r, ownerId, true));
+    } else {
+      await updateDoc(doc(db, 'fuel_logs', id), serializeFuelLog(r, ownerId, false));
+    }
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      isCreate ? OperationType.CREATE : OperationType.UPDATE,
+      `fuel_logs/${id}`,
+    );
+  }
+}
+
+export async function deleteFuelLogDoc(id: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'fuel_logs', sanitizeId(id)));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `fuel_logs/${id}`);
+  }
+}
+
+// Helper for atomic maintenance + vehicle workshop status sync
+export async function setVehicleWorkshopStatus(
+  vehicleId: string,
+  inWorkshop: boolean,
+): Promise<void> {
+  const id = sanitizeId(vehicleId);
+  try {
+    await updateDoc(doc(db, 'vehicles', id), {
+      stato: inWorkshop ? 'manutenzione' : 'disponibile',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `vehicles/${id}`);
   }
 }

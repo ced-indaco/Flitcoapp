@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { AlertTriangle, Camera, CheckCircle2, FileText, Play, Plus } from 'lucide-react';
 import {
   Booking,
+  ChecklistItem,
+  ChecklistOutcome,
   Driver,
   FuelLevel,
   IncidentCategory,
@@ -41,15 +43,61 @@ const INCIDENT_CATEGORIES: IncidentCategory[] = [
   'Pneumatici',
   'Altro',
 ];
-const PRESERVICE_CHECKLIST = [
-  'Vano motore e livelli (olio, refrigerante, freni, lavavetri)',
-  'Pneumatici e ruote (pressione, usura, ruota di scorta)',
-  'Luci e visibilità (fari, frecce, tergicristalli, specchi)',
-  'Freni, sterzo e spie (assenza anomalie sul cruscotto)',
-  'Dispositivi di sicurezza (triangolo, gilet, kit, estintore)',
-  'Abitacolo e vano carico (pulizia, cinture, fissaggio carico)',
-  'Documentazione a bordo (libretto, assicurazione, revisione)',
+const QUICK_CHECKLIST_ITEMS = [
+  'Gomme',
+  'Spie e luci',
+  'Pulizia',
+  'Livelli',
+  'Carrozzeria e documenti',
 ];
+
+function ChecklistToggleGroup({
+  values,
+  onChange,
+}: {
+  values: Record<string, ChecklistOutcome>;
+  onChange: (next: Record<string, ChecklistOutcome>) => void;
+}) {
+  return (
+    <div className="divide-y divide-[#e4e7ec] border border-[#e4e7ec] rounded-xl bg-white overflow-hidden">
+      {QUICK_CHECKLIST_ITEMS.map((label) => {
+        const current = values[label] || 'ok';
+        return (
+          <div
+            key={label}
+            className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+          >
+            <span className="text-sm font-medium text-[#0c1e35] min-w-0">{label}</span>
+            <div className="inline-flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => onChange({ ...values, [label]: 'ok' })}
+                className={`min-h-[44px] min-w-[56px] px-3 text-xs font-semibold rounded-lg border transition-colors ${
+                  current === 'ok'
+                    ? 'bg-[#15803d] border-[#15803d] text-white'
+                    : 'bg-white border-[#d0d5dd] text-[#344054] hover:bg-[#f6f7f9]'
+                }`}
+              >
+                OK
+              </button>
+              <button
+                type="button"
+                onClick={() => onChange({ ...values, [label]: 'ko' })}
+                className={`min-h-[44px] min-w-[56px] px-3 text-xs font-semibold rounded-lg border transition-colors ${
+                  current === 'ko'
+                    ? 'bg-[#b91c1c] border-[#b91c1c] text-white'
+                    : 'bg-white border-[#d0d5dd] text-[#344054] hover:bg-[#f6f7f9]'
+                }`}
+              >
+                KO
+              </button>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 export function BookingsView({
   vehicles,
@@ -74,7 +122,14 @@ export function BookingsView({
   onCreateBooking: (booking: Booking, newDriver?: Driver) => void;
   onPickup: (
     bookingId: string,
-    payload: { dataRitiroEffettiva: string; kmRitiro: number; carburanteRitiro: FuelLevel; noteRitiro: string; fotoRitiroIds: string[] },
+    payload: {
+      dataRitiroEffettiva: string;
+      kmRitiro: number;
+      carburanteRitiro: FuelLevel;
+      noteRitiro: string;
+      checklistRitiro?: ChecklistItem[];
+      fotoRitiroIds: string[];
+    },
   ) => void;
   onReturn: (
     bookingId: string,
@@ -83,6 +138,7 @@ export function BookingsView({
       kmConsegna: number;
       carburanteConsegna: FuelLevel;
       noteConsegna: string;
+      checklistConsegna?: ChecklistItem[];
       fotoConsegnaIds: string[];
       segnalazioneTesto?: string;
     },
@@ -451,6 +507,22 @@ export function BookingsView({
       >
         {detailTarget ? (
           <div className="space-y-4">
+            {detailTarget.checklistRitiro && detailTarget.checklistRitiro.length > 0 ? (
+              <div className="p-3.5 rounded-xl bg-[#fafbfc] border border-[#e4e7ec] space-y-2">
+                <p className="text-xs font-semibold text-[#0c1e35]">Checklist pre-partenza</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
+                  {detailTarget.checklistRitiro.map((item) => (
+                    <div key={item.label} className="flex items-center justify-between gap-2">
+                      <span className="text-[#344054]">{item.label}</span>
+                      <StatusText
+                        label={item.esito === 'ko' ? 'KO' : item.esito === 'ok' ? 'OK' : 'N/D'}
+                        tone={item.esito === 'ko' ? 'danger' : item.esito === 'ok' ? 'ok' : 'neutral'}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
             {detailTarget.noteRitiro ? (
               <p className="text-sm text-[#344054] bg-[#fafbfc] p-3 rounded-lg border border-[#e4e7ec]">
                 {detailTarget.noteRitiro}
@@ -500,6 +572,10 @@ function NewBookingModal({
 }) {
   const availableVehicles = useMemo(
     () => vehicles.filter((v) => v.stato === 'disponibile'),
+    [vehicles],
+  );
+  const workshopVehicles = useMemo(
+    () => vehicles.filter((v) => v.stato === 'manutenzione'),
     [vehicles],
   );
 
@@ -672,6 +748,12 @@ function NewBookingModal({
               ))}
             </select>
           )}
+          {workshopVehicles.length > 0 ? (
+            <p className="text-[11px] text-[#b45309] mt-1.5">
+              Non prenotabili (in officina / fermo macchina):{' '}
+              {workshopVehicles.map((v) => `${v.targa} (${v.marca} ${v.modello})`).join(', ')}.
+            </p>
+          ) : null}
         </Field>
 
         <div className="space-y-3 pt-2 border-t border-[#e4e7ec]">
@@ -862,6 +944,7 @@ function PickupModal({
     kmRitiro: number;
     carburanteRitiro: FuelLevel;
     noteRitiro: string;
+    checklistRitiro?: ChecklistItem[];
     fotoRitiroIds: string[];
   }) => void;
 }) {
@@ -870,7 +953,7 @@ function PickupModal({
   const [carburante, setCarburante] = useState<FuelLevel>('Pieno');
   const [note, setNote] = useState('');
   const [fotoIds, setFotoIds] = useState<string[]>([]);
-  const [checkedItems, setCheckedItems] = useState<Record<number, boolean>>({});
+  const [checkValues, setCheckValues] = useState<Record<string, ChecklistOutcome>>({});
 
   React.useEffect(() => {
     if (!open || !booking) return;
@@ -879,14 +962,14 @@ function PickupModal({
     setCarburante('Pieno');
     setNote('');
     setFotoIds([]);
-    setCheckedItems({});
+    const init: Record<string, ChecklistOutcome> = {};
+    for (const label of QUICK_CHECKLIST_ITEMS) init[label] = 'ok';
+    setCheckValues(init);
   }, [open, booking, vehicle]);
 
   if (!booking) return null;
 
-  const toggleItem = (idx: number) => {
-    setCheckedItems((prev) => ({ ...prev, [idx]: !prev[idx] }));
-  };
+  const koItems = QUICK_CHECKLIST_ITEMS.filter((label) => checkValues[label] === 'ko');
 
   return (
     <Modal
@@ -903,15 +986,25 @@ function PickupModal({
           <button
             type="button"
             onClick={() => {
-              const okCount = PRESERVICE_CHECKLIST.filter((_, idx) => checkedItems[idx]).length;
-              const checklistSummary =
-                okCount > 0 ? `Verifica pre-servizio OK: ${okCount}/${PRESERVICE_CHECKLIST.length} punti.` : '';
-              const combinedNotes = [checklistSummary, note.trim()].filter(Boolean).join(' ');
+              const checklistRitiro: ChecklistItem[] = QUICK_CHECKLIST_ITEMS.map((label) => ({
+                label,
+                esito: checkValues[label] || 'ok',
+              }));
+              const okCount = checklistRitiro.filter((c) => c.esito === 'ok').length;
+              const koList = checklistRitiro
+                .filter((c) => c.esito === 'ko')
+                .map((c) => c.label);
+              const summary =
+                koList.length > 0
+                  ? `Checklist ritiro: ${okCount}/${QUICK_CHECKLIST_ITEMS.length} OK · KO: ${koList.join(', ')}.`
+                  : `Checklist ritiro: ${okCount}/${QUICK_CHECKLIST_ITEMS.length} OK.`;
+              const combinedNotes = [summary, note.trim()].filter(Boolean).join(' ');
               onConfirm({
                 dataRitiroEffettiva: dataRitiro,
                 kmRitiro: Number(kmRitiro) || 0,
                 carburanteRitiro: carburante,
                 noteRitiro: combinedNotes,
+                checklistRitiro,
                 fotoRitiroIds: fotoIds,
               });
             }}
@@ -956,10 +1049,10 @@ function PickupModal({
           </Field>
         </div>
 
-        <div className="p-3.5 rounded-xl bg-[#fafbfc] border border-[#e4e7ec] space-y-2">
+        <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-semibold text-[#0c1e35]">
-              Checklist verifica periodica pre-servizio
+              Checklist rapida pre-partenza (5 spunte)
             </p>
             {vehicle?.schedaPdfUrl ? (
               <a
@@ -973,22 +1066,12 @@ function PickupModal({
               </a>
             ) : null}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-            {PRESERVICE_CHECKLIST.map((item, idx) => (
-              <label
-                key={item}
-                className="flex items-start gap-2 text-xs text-[#344054] cursor-pointer py-0.5"
-              >
-                <input
-                  type="checkbox"
-                  checked={Boolean(checkedItems[idx])}
-                  onChange={() => toggleItem(idx)}
-                  className="mt-0.5 w-3.5 h-3.5 rounded border-[#d0d5dd] accent-[#0b63e5]"
-                />
-                <span>{item}</span>
-              </label>
-            ))}
-          </div>
+          <ChecklistToggleGroup values={checkValues} onChange={setCheckValues} />
+          {koItems.length > 0 ? (
+            <p className="text-xs text-[#b91c1c] font-medium">
+              Anomalie segnalate alla partenza: {koItems.join(', ')}. Allega una foto qui sotto per documentarle.
+            </p>
+          ) : null}
         </div>
 
         <Field label="Condizioni e note di partenza">
@@ -1028,6 +1111,7 @@ function ReturnModal({
       kmConsegna: number;
       carburanteConsegna: FuelLevel;
       noteConsegna: string;
+      checklistConsegna?: ChecklistItem[];
       fotoConsegnaIds: string[];
       segnalazioneTesto?: string;
     },
@@ -1039,6 +1123,7 @@ function ReturnModal({
   const [carburante, setCarburante] = useState<FuelLevel>('3/4');
   const [note, setNote] = useState('');
   const [fotoIds, setFotoIds] = useState<string[]>([]);
+  const [checkValues, setCheckValues] = useState<Record<string, ChecklistOutcome>>({});
   const [hasIssue, setHasIssue] = useState(false);
   const [issueType, setIssueType] = useState<IncidentType>('segnalazione');
   const [issueCategory, setIssueCategory] = useState<IncidentCategory>('Meccanico');
@@ -1054,6 +1139,9 @@ function ReturnModal({
     setCarburante('3/4');
     setNote('');
     setFotoIds([]);
+    const init: Record<string, ChecklistOutcome> = {};
+    for (const label of QUICK_CHECKLIST_ITEMS) init[label] = 'ok';
+    setCheckValues(init);
     setHasIssue(false);
     setIssueType('segnalazione');
     setIssueCategory('Meccanico');
@@ -1069,6 +1157,15 @@ function ReturnModal({
   const kmEnd = Number(kmConsegna) || 0;
   const kmDriven = Math.max(0, kmEnd - kmStart);
   const aciCost = vehicle ? kmDriven * (vehicle.costoKmAci || 0) : 0;
+  const koItems = QUICK_CHECKLIST_ITEMS.filter((label) => checkValues[label] === 'ko');
+
+  const handleReturnChecklistChange = (next: Record<string, ChecklistOutcome>) => {
+    setCheckValues(next);
+    const anyKo = QUICK_CHECKLIST_ITEMS.some((label) => next[label] === 'ko');
+    if (anyKo && !hasIssue) {
+      setHasIssue(true);
+    }
+  };
 
   const handleSubmit = () => {
     if (kmEnd < kmStart) {
@@ -1079,6 +1176,11 @@ function ReturnModal({
       setError('Descrivi brevemente la segnalazione o il danno riscontrato.');
       return;
     }
+
+    const checklistConsegna: ChecklistItem[] = QUICK_CHECKLIST_ITEMS.map((label) => ({
+      label,
+      esito: checkValues[label] || 'ok',
+    }));
 
     const linkedIncident: IncidentRecord | undefined = hasIssue
       ? {
@@ -1103,6 +1205,7 @@ function ReturnModal({
         kmConsegna: kmEnd,
         carburanteConsegna: carburante,
         noteConsegna: note.trim(),
+        checklistConsegna,
         fotoConsegnaIds: fotoIds,
         segnalazioneTesto: hasIssue ? issueText.trim() : undefined,
       },
@@ -1177,6 +1280,18 @@ function ReturnModal({
             <span className="text-xs text-[#5b6472]">Stima costo chilometrico ACI</span>
             <p className="font-mono tabular-nums font-bold text-[#1d4ed8]">{formatEuro(aciCost)}</p>
           </div>
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-xs font-semibold text-[#0c1e35]">
+            Checklist rapida riconsegna (5 spunte)
+          </p>
+          <ChecklistToggleGroup values={checkValues} onChange={handleReturnChecklistChange} />
+          {koItems.length > 0 ? (
+            <p className="text-xs text-[#b91c1c] font-medium">
+              Hai segnato KO su: {koItems.join(', ')}. Descrivi il problema nella segnalazione qui sotto e allega una foto.
+            </p>
+          ) : null}
         </div>
 
         <Field label="Note alla consegna">

@@ -13,6 +13,8 @@ export const FAULT_SHEET_PDF_URL = '/assets/aistudio/Scheda_segnalazioni_guasto_
  */
 export function createFlitcoRealFleetData(): FleetData {
   return {
+    roadTaxes: [],
+    fuelLogs: [],
     vehicles: [
       {
         id: 'veh-ak245jm',
