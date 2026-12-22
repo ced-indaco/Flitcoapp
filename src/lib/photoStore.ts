@@ -64,6 +64,30 @@ export async function compressImageFile(file: File, maxDimension = 1280, quality
   });
 }
 
+/**
+ * Comprime la foto o miniatura del veicolo in JPEG compatto (<= 80 KB in stringa base64)
+ * così può essere salvata direttamente in Firestore e vista da tutti i dispositivi.
+ */
+export async function compressVehicleThumbnail(file: File): Promise<string> {
+  const attempts = [
+    { maxDimension: 520, quality: 0.78 },
+    { maxDimension: 480, quality: 0.68 },
+    { maxDimension: 400, quality: 0.58 },
+    { maxDimension: 320, quality: 0.5 },
+  ];
+  for (const attempt of attempts) {
+    const dataUrl = await compressImageFile(file, attempt.maxDimension, attempt.quality);
+    if (dataUrl.length <= 80000 && dataUrl.startsWith('data:image/jpeg;base64,')) {
+      return dataUrl;
+    }
+  }
+  const fallback = await compressImageFile(file, 260, 0.42);
+  if (fallback.length > 88000) {
+    throw new Error('Immagine troppo pesante: scegli un file più piccolo o un URL.');
+  }
+  return fallback;
+}
+
 export async function savePhoto(record: PhotoRecord): Promise<void> {
   memoryFallback.set(record.id, record);
   const db = await openPhotoDb();

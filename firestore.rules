@@ -96,6 +96,16 @@ service cloud.firestore {
         && (data[field].size() == 0 || (data[field][0] is string && data[field][0].size() <= 128));
     }
 
+    function isValidVehicleImage(data) {
+      return !('immagineUrl' in data)
+        || (data.immagineUrl is string
+          && (
+            data.immagineUrl.size() == 0
+            || (data.immagineUrl.size() <= 500 && data.immagineUrl.matches('^(https?://|/).*'))
+            || (data.immagineUrl.size() <= 90000 && data.immagineUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$'))
+          ));
+    }
+
     function isValidAciInfo(data) {
       return !('aciInfo' in data) || (
         data.aciInfo is map
@@ -164,7 +174,7 @@ service cloud.firestore {
         && isValidAciInfo(data)
         && data.stato in ['disponibile', 'prenotato', 'in_uso', 'manutenzione', 'dismesso']
         && isNonEmptyString(data.sede, 100)
-        && isOptionalString(data, 'immagineUrl', 500)
+        && isValidVehicleImage(data)
         && isOptionalString(data, 'note', 1000)
         && isOptionalString(data, 'dismissioneData', 32)
         && isOptionalString(data, 'dismissioneMotivo', 400)

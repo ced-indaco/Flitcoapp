@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Archive,
+  Camera,
   Download,
   ExternalLink,
   Eye,
@@ -11,6 +12,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Trash2,
 } from 'lucide-react';
 import {
   AciCostInfo,
@@ -41,6 +43,7 @@ import {
   inputClass,
 } from '../ui';
 import { AciLookupModal } from '../AciLookupModal';
+import { compressVehicleThumbnail } from '../../lib/photoStore';
 
 const FUEL_TYPES: FuelType[] = [
   'Benzina',
@@ -403,11 +406,33 @@ export function VehiclesView({
                     <tr key={v.id} className="hover:bg-[#fafbfc] transition-colors">
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-3">
-                          <VehicleThumb
-                            src={v.immagineUrl}
-                            alt={`${v.marca} ${v.modello}`}
-                            plate={v.targa}
-                          />
+                          {canEdit ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditing(v);
+                                setFormOpen(true);
+                              }}
+                              title={v.immagineUrl ? 'Cambia foto veicolo' : 'Aggiungi foto veicolo'}
+                              aria-label={v.immagineUrl ? `Cambia foto ${v.targa}` : `Aggiungi foto ${v.targa}`}
+                              className="group relative rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1d4ed8] shrink-0"
+                            >
+                              <VehicleThumb
+                                src={v.immagineUrl}
+                                alt={`${v.marca} ${v.modello}`}
+                                plate={v.targa}
+                              />
+                              <span className="absolute inset-0 rounded-md bg-[#0c1e35]/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                                <Camera className="w-3.5 h-3.5" />
+                              </span>
+                            </button>
+                          ) : (
+                            <VehicleThumb
+                              src={v.immagineUrl}
+                              alt={`${v.marca} ${v.modello}`}
+                              plate={v.targa}
+                            />
+                          )}
                           <div className="min-w-0">
                             <p className="font-semibold text-[#111827] truncate">
                               {v.marca} {v.modello}
@@ -716,6 +741,16 @@ export function VehiclesView({
       >
         {detailTarget ? (
           <div className="space-y-4 text-sm">
+            {detailTarget.immagineUrl ? (
+              <div className="rounded-xl overflow-hidden border border-[#e4e7ec] bg-[#eef0f4] aspect-[16/9] max-h-60 w-full flex items-center justify-center">
+                <img
+                  src={detailTarget.immagineUrl}
+                  alt={`${detailTarget.marca} ${detailTarget.modello}`}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            ) : null}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-[#fafbfc] p-4 rounded-xl border border-[#e4e7ec]">
               <div>
                 <p className="text-xs text-[#667085]">Targa</p>
@@ -897,8 +932,11 @@ function VehicleFormModal({
   const [costoKmAci, setCostoKmAci] = useState('0.50');
   const [stato, setStato] = useState<VehicleStatus>('disponibile');
   const [sede, setSede] = useState('Sede operativa');
+  const [immagineUrl, setImmagineUrl] = useState('');
+  const [imageUploading, setImageUploading] = useState(false);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
     if (!open) return;
@@ -923,6 +961,7 @@ function VehicleFormModal({
       setCostoKmAci(initial.costoKmAci ? String(initial.costoKmAci) : '');
       setStato(initial.stato);
       setSede(initial.sede);
+      setImmagineUrl(initial.immagineUrl || '');
       setNote(initial.note || '');
     } else {
       setTarga('');
@@ -945,15 +984,50 @@ function VehicleFormModal({
       setCostoKmAci('');
       setStato('disponibile');
       setSede('Sede operativa');
+      setImmagineUrl('');
       setNote('');
     }
+    setImageUploading(false);
     setError('');
   }, [open, initial]);
+
+  const handleImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setError('Seleziona un file immagine valido (JPG, PNG o WebP).');
+      return;
+    }
+    setError('');
+    setImageUploading(true);
+    try {
+      const compressed = await compressVehicleThumbnail(file);
+      setImmagineUrl(compressed);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Errore nel caricamento della foto.');
+    } finally {
+      setImageUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!targa.trim() || !marca.trim() || !modello.trim()) {
       setError('Targa, marca e modello sono obbligatori.');
+      return;
+    }
+    const trimmedImg = immagineUrl.trim();
+    if (
+      trimmedImg &&
+      !trimmedImg.startsWith('data:image/') &&
+      !/^(https?:\/\/|\/)/.test(trimmedImg)
+    ) {
+      setError('Inserisci un URL immagine valido (https://...) oppure carica una foto dal dispositivo.');
+      return;
+    }
+    if (trimmedImg && !trimmedImg.startsWith('data:image/') && trimmedImg.length > 500) {
+      setError('L’URL dell’immagine è troppo lungo (massimo 500 caratteri).');
       return;
     }
     const parsedAci = Number((costoKmAci || '0').replace(',', '.'));
@@ -981,7 +1055,7 @@ function VehicleFormModal({
       aciInfo: initial?.aciInfo,
       stato,
       sede: sede.trim() || 'Sede operativa',
-      immagineUrl: initial?.immagineUrl,
+      immagineUrl: trimmedImg,
       note: note.trim() || undefined,
       createdAt: initial?.createdAt || todayISO(),
     });
@@ -1011,6 +1085,63 @@ function VehicleFormModal({
             {error}
           </div>
         ) : null}
+
+        <div className="p-4 rounded-xl bg-[#fafbfc] border border-[#e4e7ec] flex flex-col sm:flex-row sm:items-center gap-4">
+          <VehicleThumb
+            src={immagineUrl}
+            alt={marca && modello ? `${marca} ${modello}` : 'Anteprima veicolo'}
+            plate={targa || 'VE'}
+            className="w-28 h-21"
+          />
+          <div className="flex-1 min-w-0 space-y-2">
+            <div>
+              <p className="text-xs font-semibold text-[#344054]">Foto o miniatura del veicolo</p>
+              <p className="text-[11px] text-[#667085] mt-0.5">
+                Visibile nell’elenco, nelle schede e nelle prenotazioni su tutti i dispositivi. Viene ridimensionata automaticamente.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleImageFile}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={imageUploading}
+                className={btnSecondaryClass}
+              >
+                <Camera className="w-3.5 h-3.5" />
+                {imageUploading ? 'Ottimizzazione...' : immagineUrl ? 'Cambia foto' : 'Carica foto'}
+              </button>
+              {immagineUrl ? (
+                <button
+                  type="button"
+                  onClick={() => setImmagineUrl('')}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#b91c1c] hover:bg-[#fef2f2] rounded-lg transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Rimuovi
+                </button>
+              ) : null}
+            </div>
+            <input
+              type="url"
+              value={immagineUrl.startsWith('data:image/') ? '' : immagineUrl}
+              onChange={(e) => setImmagineUrl(e.target.value)}
+              placeholder={
+                immagineUrl.startsWith('data:image/')
+                  ? 'Foto caricata — incolla un URL https:// se vuoi sostituirla'
+                  : 'Oppure incolla un link immagine (https://...)'
+              }
+              className={`${inputClass} text-xs py-1.5`}
+            />
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <Field label="Targa" required>
             <input

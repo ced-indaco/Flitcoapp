@@ -53,7 +53,7 @@
           "enum": ["disponibile", "prenotato", "in_uso", "manutenzione", "dismesso"]
         },
         "sede": { "type": "string", "maxLength": 100 },
-        "immagineUrl": { "type": "string", "maxLength": 500 },
+        "immagineUrl": { "type": "string", "maxLength": 90000 },
         "note": { "type": "string", "maxLength": 1000 },
         "dismissioneData": { "type": "string", "maxLength": 32 },
         "dismissioneMotivo": { "type": "string", "maxLength": 400 },

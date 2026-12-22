@@ -34,6 +34,22 @@ function clip(value: string | undefined, maxLen: number): string | undefined {
   return trimmed.slice(0, maxLen);
 }
 
+function sanitizeImageUrl(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  if (trimmed.length <= 500 && /^(https?:\/\/|\/)/.test(trimmed)) {
+    return trimmed;
+  }
+  if (
+    trimmed.length <= 90000 &&
+    /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  throw new Error('Formato immagine non valido o file troppo grande (max ~60 KB).');
+}
+
 function cleanObject<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(obj)) {
@@ -104,7 +120,7 @@ function serializeVehicle(v: Vehicle, isCreate: boolean): Record<string, unknown
     aciInfo: sanitizeAciInfo(v.aciInfo),
     stato: v.stato,
     sede: clip(v.sede, 100) || 'Sede principale',
-    immagineUrl: clip(v.immagineUrl, 500),
+    immagineUrl: sanitizeImageUrl(v.immagineUrl),
     note: clip(v.note, 1000),
     dismissioneData: clip(v.dismissioneData, 32),
     dismissioneMotivo: clip(v.dismissioneMotivo, 400),
