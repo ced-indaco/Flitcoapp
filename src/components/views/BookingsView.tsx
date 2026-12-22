@@ -65,6 +65,7 @@ export function BookingsView({
   openNewTrigger,
   onConsumeTriggers,
   mobileMode = false,
+  currentUserEmail,
 }: {
   vehicles: Vehicle[];
   drivers: Driver[];
@@ -93,6 +94,7 @@ export function BookingsView({
   openNewTrigger?: boolean;
   onConsumeTriggers?: () => void;
   mobileMode?: boolean;
+  currentUserEmail?: string | null;
 }) {
   const [filter, setFilter] = useState<'tutte' | 'prenotata' | 'in_corso'>('tutte');
   const [newOpen, setNewOpen] = useState(false);
@@ -111,6 +113,12 @@ export function BookingsView({
 
   const vehicleMap = useMemo(() => new Map(vehicles.map((v) => [v.id, v])), [vehicles]);
   const driverMap = useMemo(() => new Map(drivers.map((d) => [d.id, d])), [drivers]);
+
+  const matchedDriver = useMemo(() => {
+    const normalized = (currentUserEmail || '').trim().toLowerCase();
+    if (!normalized) return undefined;
+    return drivers.find((d) => d.email.trim().toLowerCase() === normalized);
+  }, [drivers, currentUserEmail]);
 
   const activeBookings = useMemo(
     () =>
@@ -210,6 +218,22 @@ export function BookingsView({
           </div>
         </>
       )}
+
+      {canEdit && matchedDriver ? (
+        <div className="bg-white border border-[#e4e7ec] rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <div className="min-w-0">
+            <span className="font-semibold text-[#0c1e35]">
+              Profilo autista collegato: {matchedDriver.nome} {matchedDriver.cognome}
+            </span>
+            <span className="text-[#667085] ml-2">
+              Patente {matchedDriver.numeroPatente} ({matchedDriver.categoriaPatente || 'B'}) · {matchedDriver.cellulare} · {matchedDriver.reparto || '—'}
+            </span>
+          </div>
+          <span className="text-[11px] font-medium text-[#15803d] shrink-0">
+            Compilazione automatica attiva
+          </span>
+        </div>
+      ) : null}
 
       {activeBookings.length === 0 ? (
         <EmptyState
@@ -364,6 +388,8 @@ export function BookingsView({
         vehicles={vehicles}
         drivers={drivers}
         preselectedVehicleId={preselectedVehicleId}
+        currentUserEmail={currentUserEmail}
+        matchedDriver={matchedDriver}
         onClose={() => setNewOpen(false)}
         onCreate={(booking, newDriver) => {
           onCreateBooking(booking, newDriver);
@@ -458,6 +484,8 @@ function NewBookingModal({
   vehicles,
   drivers,
   preselectedVehicleId,
+  currentUserEmail,
+  matchedDriver,
   onClose,
   onCreate,
 }: {
@@ -465,6 +493,8 @@ function NewBookingModal({
   vehicles: Vehicle[];
   drivers: Driver[];
   preselectedVehicleId?: string | null;
+  currentUserEmail?: string | null;
+  matchedDriver?: Driver;
   onClose: () => void;
   onCreate: (booking: Booking, newDriver?: Driver) => void;
 }) {
@@ -477,7 +507,7 @@ function NewBookingModal({
   const [driverMode, setDriverMode] = useState<'esistente' | 'nuovo'>('esistente');
   const [driverId, setDriverId] = useState('');
 
-  // New driver fields (automatically saved in Autisti!)
+  // Campi autista (precompilati automaticamente se l'account esiste in Autisti)
   const [nome, setNome] = useState('');
   const [cognome, setCognome] = useState('');
   const [numeroPatente, setNumeroPatente] = useState('');
@@ -485,13 +515,18 @@ function NewBookingModal({
   const [scadenzaPatente, setScadenzaPatente] = useState('');
   const [cellulare, setCellulare] = useState('');
   const [email, setEmail] = useState('');
-  const [reparto, setReparto] = useState('');
+  const [azienda, setAzienda] = useState('');
 
   const [dataInizio, setDataInizio] = useState(nowDateTimeLocal());
   const [dataFine, setDataFine] = useState(nowDateTimeLocal());
   const [destinazione, setDestinazione] = useState('');
   const [motivo, setMotivo] = useState('');
   const [error, setError] = useState('');
+
+  const selectedDriver = useMemo(
+    () => drivers.find((d) => d.id === driverId),
+    [drivers, driverId],
+  );
 
   React.useEffect(() => {
     if (!open) return;
@@ -500,16 +535,29 @@ function NewBookingModal({
         ? preselectedVehicleId
         : availableVehicles[0]?.id || '';
     setVehicleId(defaultVeh);
-    setDriverMode(drivers.length > 0 ? 'esistente' : 'nuovo');
-    setDriverId(drivers[0]?.id || '');
-    setNome('');
-    setCognome('');
-    setNumeroPatente('');
-    setCategoriaPatente('B');
-    setScadenzaPatente('');
-    setCellulare('');
-    setEmail('');
-    setReparto('');
+    if (matchedDriver) {
+      setDriverMode('esistente');
+      setDriverId(matchedDriver.id);
+      setNome(matchedDriver.nome);
+      setCognome(matchedDriver.cognome);
+      setNumeroPatente(matchedDriver.numeroPatente);
+      setCategoriaPatente(matchedDriver.categoriaPatente || 'B');
+      setScadenzaPatente(matchedDriver.scadenzaPatente || '');
+      setCellulare(matchedDriver.cellulare);
+      setEmail(matchedDriver.email);
+      setAzienda(matchedDriver.reparto || '');
+    } else {
+      setDriverMode(drivers.length > 0 ? 'esistente' : 'nuovo');
+      setDriverId(drivers[0]?.id || '');
+      setNome('');
+      setCognome('');
+      setNumeroPatente('');
+      setCategoriaPatente('B');
+      setScadenzaPatente('');
+      setCellulare('');
+      setEmail((currentUserEmail || '').trim().toLowerCase());
+      setAzienda('');
+    }
     const start = new Date();
     start.setHours(start.getHours() + 1, 0, 0, 0);
     const end = new Date(start.getTime() + 4 * 60 * 60 * 1000);
@@ -519,7 +567,7 @@ function NewBookingModal({
     setDestinazione('');
     setMotivo('');
     setError('');
-  }, [open, preselectedVehicleId, availableVehicles, drivers]);
+  }, [open, preselectedVehicleId, availableVehicles, drivers, matchedDriver, currentUserEmail]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -553,7 +601,7 @@ function NewBookingModal({
         scadenzaPatente: scadenzaPatente || '',
         cellulare: cellulare.trim(),
         email: email.trim().toLowerCase(),
-        reparto: reparto.trim() || 'Aziendale',
+        reparto: azienda.trim() || 'Aziendale',
         createdAt: todayISO(),
       };
       finalDriverId = newDriver.id;
@@ -652,15 +700,50 @@ function NewBookingModal({
           </div>
 
           {driverMode === 'esistente' ? (
-            <Field label="Seleziona autista" required>
-              <select value={driverId} onChange={(e) => setDriverId(e.target.value)} className={inputClass}>
-                {drivers.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.nome} {d.cognome} — Patente {d.numeroPatente} ({d.email})
-                  </option>
-                ))}
-              </select>
-            </Field>
+            <div className="space-y-3">
+              <Field label="Seleziona autista" required>
+                <select value={driverId} onChange={(e) => setDriverId(e.target.value)} className={inputClass}>
+                  {drivers.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.nome} {d.cognome} — Patente {d.numeroPatente} ({d.email})
+                      {matchedDriver && d.id === matchedDriver.id ? ' · Tuo profilo' : ''}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              {selectedDriver ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 bg-[#fafbfc] p-3.5 rounded-xl border border-[#e4e7ec] text-xs">
+                  <div>
+                    <span className="text-[#667085]">Nome</span>
+                    <p className="font-medium text-[#0c1e35]">{selectedDriver.nome}</p>
+                  </div>
+                  <div>
+                    <span className="text-[#667085]">Cognome</span>
+                    <p className="font-medium text-[#0c1e35]">{selectedDriver.cognome}</p>
+                  </div>
+                  <div>
+                    <span className="text-[#667085]">Numero patente</span>
+                    <p className="font-mono font-medium text-[#0c1e35]">{selectedDriver.numeroPatente}</p>
+                  </div>
+                  <div>
+                    <span className="text-[#667085]">Categoria patente</span>
+                    <p className="font-medium text-[#0c1e35]">{selectedDriver.categoriaPatente || 'B'}</p>
+                  </div>
+                  <div>
+                    <span className="text-[#667085]">Cellulare</span>
+                    <p className="font-mono font-medium text-[#0c1e35]">{selectedDriver.cellulare}</p>
+                  </div>
+                  <div>
+                    <span className="text-[#667085]">Email</span>
+                    <p className="font-mono font-medium text-[#0c1e35] truncate">{selectedDriver.email}</p>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <span className="text-[#667085]">Azienda</span>
+                    <p className="font-medium text-[#0c1e35]">{selectedDriver.reparto || '—'}</p>
+                  </div>
+                </div>
+              ) : null}
+            </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#fafbfc] p-4 rounded-xl border border-[#e4e7ec]">
               <Field label="Nome" required>
@@ -711,11 +794,11 @@ function NewBookingModal({
                   className={inputClass}
                 />
               </Field>
-              <Field label="Reparto">
+              <Field label="Azienda">
                 <input
-                  value={reparto}
-                  onChange={(e) => setReparto(e.target.value)}
-                  placeholder="Commerciale"
+                  value={azienda}
+                  onChange={(e) => setAzienda(e.target.value)}
+                  placeholder="es. Indaco Servizi"
                   className={inputClass}
                 />
               </Field>

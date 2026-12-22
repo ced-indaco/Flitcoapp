@@ -778,6 +778,7 @@ export default function App() {
               bookings={data.bookings}
               canEdit={canBook}
               mobileMode={isSmartphone}
+              currentUserEmail={user.email}
               onCreateBooking={handleCreateBooking}
               onPickup={handlePickup}
               onReturn={handleReturn}
@@ -939,6 +940,7 @@ export default function App() {
                   drivers={data.drivers}
                   bookings={data.bookings}
                   canEdit={canBook}
+                  currentUserEmail={user.email}
                   onCreateBooking={handleCreateBooking}
                   onPickup={handlePickup}
                   onReturn={handleReturn}
