@@ -11,7 +11,7 @@ export type AppSection =
   | 'autisti'
   | 'utenti';
 
-export type AccessRole = 'base' | 'gestione' | 'admin';
+export type AccessRole = 'base' | 'prenotazioni' | 'gestione' | 'admin';
 
 export interface AppUser {
   id: string; // email lowercased

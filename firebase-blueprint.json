@@ -8,7 +8,7 @@
         "email": { "type": "string", "maxLength": 160 },
         "nome": { "type": "string", "maxLength": 120 },
         "reparto": { "type": "string", "maxLength": 80 },
-        "ruolo": { "type": "string", "enum": ["base", "gestione", "admin"] },
+        "ruolo": { "type": "string", "enum": ["base", "prenotazioni", "gestione", "admin"] },
         "attivo": { "type": "boolean" },
         "note": { "type": "string", "maxLength": 500 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -281,7 +281,7 @@
   "firestore": {
     "/app_users/{userEmail}": {
       "schema": { "$ref": "#/entities/AppUser" },
-      "description": "Utenti autorizzati con modalità Base (sola lettura), Gestione (modifica/creazione/eliminazione) o Admin (solo CED)."
+      "description": "Utenti autorizzati con modalità Base (sola lettura), Prenotazioni (solo sezione Prenotazioni), Gestione (accesso completo alle sezioni) o Admin (solo CED)."
     },
     "/vehicles/{vehicleId}": {
       "schema": { "$ref": "#/entities/Vehicle" },

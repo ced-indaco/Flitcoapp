@@ -31,17 +31,27 @@ service cloud.firestore {
         && get(userDocPath(request.auth.token.email)).data.attivo == true;
     }
 
-    // Base: read-only access (includes Gestione and Admin)
-    function isBase() {
-      return isAdmin() || hasActiveUserDoc();
+    function userRole() {
+      return get(userDocPath(request.auth.token.email)).data.ruolo;
     }
 
-    // Gestione: create/edit/delete across fleet sections (includes Admin)
+    // Full fleet read access: Base (read-only), Gestione, Admin
+    function isFullReader() {
+      return isAdmin() || (hasActiveUserDoc() && userRole() in ['base', 'gestione']);
+    }
+
+    // Prenotazioni role: strictly limited to Prenotazioni section & workflow
+    function isPrenotazioni() {
+      return hasActiveUserDoc() && userRole() == 'prenotazioni';
+    }
+
+    // Gestione: create/edit/delete across all fleet sections (includes Admin)
     function isGestione() {
-      return isAdmin() || (
-        hasActiveUserDoc() &&
-        get(userDocPath(request.auth.token.email)).data.ruolo == 'gestione'
-      );
+      return isAdmin() || (hasActiveUserDoc() && userRole() == 'gestione');
+    }
+
+    function isBookingReader() {
+      return isFullReader() || isPrenotazioni();
     }
 
     function isValidId(id) {
@@ -110,7 +120,7 @@ service cloud.firestore {
         && isOptionalString(data, 'reparto', 80)
         && (
           (emailKey == 'ced@indaco-servizi.eu' && data.ruolo == 'admin' && data.attivo == true) ||
-          (emailKey != 'ced@indaco-servizi.eu' && data.ruolo in ['base', 'gestione'])
+          (emailKey != 'ced@indaco-servizi.eu' && data.ruolo in ['base', 'prenotazioni', 'gestione'])
         )
         && data.attivo is bool
         && isOptionalString(data, 'note', 500)
@@ -345,28 +355,37 @@ service cloud.firestore {
         && emailKey != 'ced@indaco-servizi.eu';
     }
 
-    // Collection: vehicles (Base = read, Gestione/Admin = write)
+    // Collection: vehicles (Prenotazioni can read & update status/km during booking workflow)
     match /vehicles/{vehicleId} {
-      allow get: if isBase() && isValidId(vehicleId);
-      allow list: if isBase();
+      allow get: if isBookingReader() && isValidId(vehicleId);
+      allow list: if isBookingReader();
       allow create: if isGestione()
         && isValidId(vehicleId)
         && isValidVehicle(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isGestione()
-        && isValidId(vehicleId)
-        && isValidVehicle(incoming())
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time;
+      allow update: if (isGestione()
+          && isValidId(vehicleId)
+          && isValidVehicle(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time)
+        || (isPrenotazioni()
+          && isValidId(vehicleId)
+          && existing().stato != 'dismesso'
+          && incoming().diff(existing()).affectedKeys().hasOnly(['stato', 'kmAttuali', 'updatedAt'])
+          && incoming().stato in ['disponibile', 'prenotato', 'in_uso', 'manutenzione']
+          && incoming().kmAttuali is int
+          && incoming().kmAttuali >= existing().kmAttuali
+          && incoming().kmAttuali <= 2000000
+          && incoming().updatedAt == request.time);
       allow delete: if isGestione() && isValidId(vehicleId);
     }
 
-    // Collection: drivers (PII: Admin & Gestione can read/write; Base read-only)
+    // Collection: drivers (Prenotazioni can read to select & create when booking with new driver)
     match /drivers/{driverId} {
-      allow get: if isBase() && isValidId(driverId);
-      allow list: if isBase();
-      allow create: if isGestione()
+      allow get: if isBookingReader() && isValidId(driverId);
+      allow list: if isBookingReader();
+      allow create: if (isGestione() || (isPrenotazioni() && incoming().ownerId == request.auth.uid))
         && isValidId(driverId)
         && isValidDriver(incoming())
         && incoming().createdAt == request.time
@@ -380,18 +399,18 @@ service cloud.firestore {
       allow delete: if isGestione() && isValidId(driverId);
     }
 
-    // Collection: bookings (Base = read, Gestione/Admin = write)
+    // Collection: bookings (Prenotazioni can read, create, and update booking lifecycle)
     match /bookings/{bookingId} {
-      allow get: if isBase() && isValidId(bookingId);
-      allow list: if isBase();
-      allow create: if isGestione()
+      allow get: if isBookingReader() && isValidId(bookingId);
+      allow list: if isBookingReader();
+      allow create: if (isGestione() || (isPrenotazioni() && incoming().ownerId == request.auth.uid))
         && isValidId(bookingId)
         && isValidBooking(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && existsAfter(/databases/$(database)/documents/vehicles/$(incoming().vehicleId))
         && existsAfter(/databases/$(database)/documents/drivers/$(incoming().driverId));
-      allow update: if isGestione()
+      allow update: if (isGestione() || isPrenotazioni())
         && isValidId(bookingId)
         && isValidBooking(incoming())
         && incoming().ownerId == existing().ownerId
@@ -402,10 +421,10 @@ service cloud.firestore {
       allow delete: if isGestione() && isValidId(bookingId);
     }
 
-    // Collection: maintenance (Tagliandi)
+    // Collection: maintenance (Tagliandi — hidden from Prenotazioni)
     match /maintenance/{recordId} {
-      allow get: if isBase() && isValidId(recordId);
-      allow list: if isBase();
+      allow get: if isFullReader() && isValidId(recordId);
+      allow list: if isFullReader();
       allow create: if isGestione()
         && isValidId(recordId)
         && isValidMaintenance(incoming())
@@ -421,10 +440,10 @@ service cloud.firestore {
       allow delete: if isGestione() && isValidId(recordId);
     }
 
-    // Collection: inspections (Revisioni)
+    // Collection: inspections (Revisioni — hidden from Prenotazioni)
     match /inspections/{recordId} {
-      allow get: if isBase() && isValidId(recordId);
-      allow list: if isBase();
+      allow get: if isFullReader() && isValidId(recordId);
+      allow list: if isFullReader();
       allow create: if isGestione()
         && isValidId(recordId)
         && isValidInspection(incoming())
@@ -440,10 +459,10 @@ service cloud.firestore {
       allow delete: if isGestione() && isValidId(recordId);
     }
 
-    // Collection: insurances (Assicurazioni)
+    // Collection: insurances (Assicurazioni — hidden from Prenotazioni)
     match /insurances/{recordId} {
-      allow get: if isBase() && isValidId(recordId);
-      allow list: if isBase();
+      allow get: if isFullReader() && isValidId(recordId);
+      allow list: if isFullReader();
       allow create: if isGestione()
         && isValidId(recordId)
         && isValidInsurance(incoming())
@@ -459,11 +478,11 @@ service cloud.firestore {
       allow delete: if isGestione() && isValidId(recordId);
     }
 
-    // Collection: incidents (Incidenti & Segnalazioni)
+    // Collection: incidents (Prenotazioni can create reports during trip/return, cannot browse/edit registry)
     match /incidents/{recordId} {
-      allow get: if isBase() && isValidId(recordId);
-      allow list: if isBase();
-      allow create: if isGestione()
+      allow get: if isFullReader() && isValidId(recordId);
+      allow list: if isFullReader();
+      allow create: if (isGestione() || (isPrenotazioni() && incoming().ownerId == request.auth.uid))
         && isValidId(recordId)
         && isValidIncident(incoming())
         && incoming().createdAt == request.time

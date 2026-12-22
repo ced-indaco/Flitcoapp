@@ -22,8 +22,13 @@ const ROLE_META: Record<AccessRole, { label: string; description: string; tone: 
   },
   gestione: {
     label: 'Gestione',
-    description: 'Creazione, modifica ed eliminazione schede nelle sezioni flotta',
+    description: 'Accesso completo con creazione, modifica ed eliminazione schede',
     tone: 'ok',
+  },
+  prenotazioni: {
+    label: 'Prenotazioni',
+    description: 'Accesso limitato alla sola sezione Prenotazioni (desktop e smartphone)',
+    tone: 'warn',
   },
   base: {
     label: 'Base',
@@ -105,8 +110,8 @@ export function UsersView({
       </div>
 
       {/* Legenda livelli accesso — pulita, senza pillole */}
-      <div className="grid grid-cols-1 md:grid-cols-3 bg-white border border-[#e4e7ec] rounded-xl divide-y md:divide-y-0 md:divide-x divide-[#e4e7ec]">
-        {(['base', 'gestione', 'admin'] as AccessRole[]).map((roleKey) => {
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 bg-white border border-[#e4e7ec] rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-[#e4e7ec]">
+        {(['base', 'prenotazioni', 'gestione', 'admin'] as AccessRole[]).map((roleKey) => {
           const meta = ROLE_META[roleKey];
           return (
             <div key={roleKey} className="p-4">
@@ -284,7 +289,7 @@ function UserFormModal({
   const [nome, setNome] = useState('');
   const [email, setEmail] = useState('');
   const [reparto, setReparto] = useState('');
-  const [ruolo, setRuolo] = useState<'base' | 'gestione'>('base');
+  const [ruolo, setRuolo] = useState<'base' | 'prenotazioni' | 'gestione'>('base');
   const [attivo, setAttivo] = useState(true);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
@@ -295,7 +300,13 @@ function UserFormModal({
       setNome(initial.nome);
       setEmail(initial.email);
       setReparto(initial.reparto || '');
-      setRuolo(initial.ruolo === 'gestione' ? 'gestione' : 'base');
+      setRuolo(
+        initial.ruolo === 'gestione'
+          ? 'gestione'
+          : initial.ruolo === 'prenotazioni'
+            ? 'prenotazioni'
+            : 'base',
+      );
       setAttivo(initial.attivo);
       setNote(initial.note || '');
     } else {
@@ -402,11 +413,12 @@ function UserFormModal({
         <Field label="Modalità di accesso" required>
           <select
             value={ruolo}
-            onChange={(e) => setRuolo(e.target.value as 'base' | 'gestione')}
+            onChange={(e) => setRuolo(e.target.value as 'base' | 'prenotazioni' | 'gestione')}
             className={inputClass}
           >
             <option value="base">Base — solo accesso e consultazione (nessuna modifica)</option>
-            <option value="gestione">Gestione — creazione, modifica ed eliminazione schede</option>
+            <option value="prenotazioni">Prenotazioni — solo sezione Prenotazioni (ritiro, consegna e segnalazioni)</option>
+            <option value="gestione">Gestione — accesso completo con creazione, modifica ed eliminazione schede</option>
           </select>
         </Field>
 

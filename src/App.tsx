@@ -37,6 +37,7 @@ import {
   importOfficialFlitcoFleet,
   listAppUsers,
   loadAllFleetData,
+  loadBookingOnlyData,
   recordPickupAtomic,
   recordReturnAtomic,
   resolveUserAccess,
@@ -83,10 +84,11 @@ const SECTION_LABELS: Record<AppSection, string> = {
 
 const ROLE_HEADER_META: Record<
   AccessRole,
-  { label: string; tone: 'ok' | 'info' | 'neutral' }
+  { label: string; tone: 'ok' | 'info' | 'warn' | 'neutral' }
 > = {
   admin: { label: 'Admin · CED', tone: 'info' },
   gestione: { label: 'Gestione', tone: 'ok' },
+  prenotazioni: { label: 'Prenotazioni', tone: 'warn' },
   base: { label: 'Base · Sola lettura', tone: 'neutral' },
 };
 
@@ -116,9 +118,22 @@ export default function App() {
   const [preselectedVehicleId, setPreselectedVehicleId] = useState<string | null>(null);
   const [newBookingTrigger, setNewBookingTrigger] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [isSmartphone, setIsSmartphone] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false,
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 767px)');
+    const onChange = (e: MediaQueryListEvent) => setIsSmartphone(e.matches);
+    setIsSmartphone(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   const isAdmin = accessRole === 'admin';
-  const canEdit = accessRole === 'gestione' || accessRole === 'admin';
+  const canEditFleet = accessRole === 'gestione' || accessRole === 'admin';
+  const canBook = accessRole === 'prenotazioni' || canEditFleet;
+  const canEdit = canEditFleet;
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -131,7 +146,8 @@ export default function App() {
     setLoadingData(true);
     setSyncError(null);
     try {
-      const loaded = await loadAllFleetData();
+      const loaded =
+        role === 'prenotazioni' ? await loadBookingOnlyData() : await loadAllFleetData();
       setData(loaded);
       if (role === 'admin' || role === 'gestione') {
         const usersList = await listAppUsers();
@@ -176,9 +192,11 @@ export default function App() {
     return unsubscribe;
   }, [refreshData]);
 
-  // Gli utenti Base non accedono alla sezione Utenti
+  // Restrizioni di navigazione per ruolo
   useEffect(() => {
-    if (accessRole === 'base' && activeSection === 'utenti') {
+    if (accessRole === 'prenotazioni' && activeSection !== 'prenotazioni') {
+      setActiveSection('prenotazioni');
+    } else if (accessRole === 'base' && activeSection === 'utenti') {
       setActiveSection('panoramica');
     }
   }, [accessRole, activeSection]);
@@ -337,9 +355,9 @@ export default function App() {
     }
   };
 
-  // Handlers: Bookings lifecycle
+  // Handlers: Bookings lifecycle (consentiti a Prenotazioni, Gestione e Admin)
   const handleCreateBooking = async (booking: Booking, newDriver?: Driver) => {
-    if (!user || !canEdit) return;
+    if (!user || !canBook) return;
     try {
       await createBookingAtomic(booking, user.uid, newDriver);
       setData((prev) => ({
@@ -370,7 +388,7 @@ export default function App() {
       fotoRitiroIds: string[];
     },
   ) => {
-    if (!canEdit) return;
+    if (!canBook) return;
     const target = data.bookings.find((b) => b.id === bookingId);
     const veh = target ? data.vehicles.find((v) => v.id === target.vehicleId) : undefined;
     if (!target || !veh) return;
@@ -405,7 +423,7 @@ export default function App() {
     },
     linkedIncident?: IncidentRecord,
   ) => {
-    if (!user || !canEdit) return;
+    if (!user || !canBook) return;
     const target = data.bookings.find((b) => b.id === bookingId);
     const veh = target ? data.vehicles.find((v) => v.id === target.vehicleId) : undefined;
     if (!target || !veh) return;
@@ -439,7 +457,7 @@ export default function App() {
   };
 
   const handleCancelBooking = async (bookingId: string) => {
-    if (!canEdit) return;
+    if (!canBook) return;
     const target = data.bookings.find((b) => b.id === bookingId);
     if (!target) return;
     try {
@@ -554,8 +572,13 @@ export default function App() {
   };
 
   const handleSaveIncident = async (rec: IncidentRecord) => {
-    if (!user || !canEdit) return;
+    if (!user || !canBook) return;
     const exists = data.incidents.some((r) => r.id === rec.id);
+    if (!canEdit && !exists) {
+      // Un utente "Prenotazioni" può aprire una nuova segnalazione/guasto ma non modificare schede esistenti
+    } else if (!canEdit) {
+      return;
+    }
     try {
       await upsertIncidentDoc(rec, user.uid, !exists);
       const shouldStopVehicle = rec.gravita === 'alta' && rec.stato !== 'chiusa';
@@ -659,7 +682,7 @@ export default function App() {
               ancora autorizzato ad accedere a FLITCO oppure è stato disabilitato.
             </p>
             <p className="text-xs text-[#667085]">
-              Richiedi l’abilitazione (Base o Gestione) all’account amministratore{' '}
+              Richiedi l’abilitazione (Base, Prenotazioni o Gestione) all’account amministratore{' '}
               <span className="font-mono text-[#0c1e35]">CED ({ADMIN_EMAIL})</span>.
             </p>
           </div>
@@ -677,18 +700,113 @@ export default function App() {
   }
 
   const openQuickBookingForVehicle = (vehicleId: string) => {
-    if (!canEdit) return;
+    if (!canBook) return;
     setPreselectedVehicleId(vehicleId);
     setActiveSection('prenotazioni');
   };
 
   const openNewBooking = () => {
-    if (!canEdit) return;
+    if (!canBook) return;
     setNewBookingTrigger(true);
     setActiveSection('prenotazioni');
   };
 
   const headerRole = ROLE_HEADER_META[accessRole];
+  const bookingsOnlyMode = isSmartphone || accessRole === 'prenotazioni';
+
+  if (bookingsOnlyMode) {
+    return (
+      <div className="min-h-screen bg-[#f6f7f9] text-[#0c1e35] flex flex-col">
+        <header className="sticky top-0 z-20 h-14 sm:h-16 bg-white/95 backdrop-blur border-b border-[#e4e7ec] px-4 sm:px-6 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/assets/aistudio/flitco_icona_dark_49692607.png"
+              alt="FLITCO"
+              className="w-7 h-7 rounded-md object-contain shrink-0"
+            />
+            <div className="min-w-0 leading-tight">
+              <h1 className="text-sm sm:text-base font-bold text-[#0c1e35] truncate">
+                Prenotazioni
+              </h1>
+              <p className="text-[11px] text-[#667085] truncate">
+                {headerRole.label} · {user.email}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => refreshData(accessRole)}
+              disabled={loadingData}
+              title="Aggiorna prenotazioni"
+              className="p-2 text-[#5b6472] hover:text-[#0c1e35] hover:bg-[#f2f4f7] rounded-lg transition-colors min-w-[40px] min-h-[40px] flex items-center justify-center"
+            >
+              <RefreshCw className={`w-4 h-4 ${loadingData ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={() => signOut(auth)}
+              title="Esci"
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium text-[#344054] bg-[#f6f7f9] hover:bg-[#eceff3] rounded-lg transition-colors min-h-[40px]"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Esci</span>
+            </button>
+          </div>
+        </header>
+
+        <main
+          className={`flex-1 w-full mx-auto ${
+            isSmartphone ? 'px-3.5 py-4 max-w-lg' : 'p-6 lg:p-8 max-w-[1100px] space-y-6'
+          }`}
+        >
+          {syncError ? (
+            <div className="mb-4 p-3.5 rounded-xl bg-[#fef2f2] border border-[#fecaca] text-sm text-[#991b1b] break-words">
+              Errore sincronizzazione Firestore: {syncError}
+            </div>
+          ) : null}
+
+          {loadingData && data.vehicles.length === 0 ? (
+            <div className="bg-white border border-[#e4e7ec] rounded-2xl p-8 text-center text-sm text-[#5b6472]">
+              Caricamento prenotazioni da <span className="font-mono text-[#0c1e35]">flitco</span>...
+            </div>
+          ) : (
+            <BookingsView
+              vehicles={data.vehicles}
+              drivers={data.drivers}
+              bookings={data.bookings}
+              canEdit={canBook}
+              mobileMode={isSmartphone}
+              onCreateBooking={handleCreateBooking}
+              onPickup={handlePickup}
+              onReturn={handleReturn}
+              onCancelBooking={handleCancelBooking}
+              onReportIncident={handleSaveIncident}
+              preselectedVehicleId={preselectedVehicleId}
+              openNewTrigger={newBookingTrigger}
+              onConsumeTriggers={() => {
+                setPreselectedVehicleId(null);
+                setNewBookingTrigger(false);
+              }}
+            />
+          )}
+        </main>
+
+        {toast ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`fixed left-4 right-4 sm:left-auto sm:right-5 sm:max-w-sm z-50 px-4 py-3 bg-[#0c1e35] text-white text-sm font-medium rounded-xl shadow-lg ${
+              isSmartphone && canBook ? 'bottom-24' : 'bottom-5'
+            }`}
+          >
+            {toast}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#f6f7f9] text-[#0c1e35] flex">
@@ -820,7 +938,7 @@ export default function App() {
                   vehicles={data.vehicles}
                   drivers={data.drivers}
                   bookings={data.bookings}
-                  canEdit={canEdit}
+                  canEdit={canBook}
                   onCreateBooking={handleCreateBooking}
                   onPickup={handlePickup}
                   onReturn={handleReturn}

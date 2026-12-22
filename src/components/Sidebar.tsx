@@ -30,6 +30,7 @@ interface NavGroup {
 const ROLE_LABEL: Record<AccessRole, string> = {
   admin: 'Admin (CED)',
   gestione: 'Gestione',
+  prenotazioni: 'Prenotazioni',
   base: 'Base · Sola lettura',
 };
 
@@ -127,9 +128,11 @@ export function Sidebar({
 
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-6" aria-label="Menu principale">
         {groups.map((group) => {
-          const visibleItems = group.items.filter(
-            (item) => accessRole !== 'base' || !item.hideForBase,
-          );
+          const visibleItems = group.items.filter((item) => {
+            if (accessRole === 'prenotazioni') return item.id === 'prenotazioni';
+            if (accessRole === 'base' && item.hideForBase) return false;
+            return true;
+          });
           if (!visibleItems.length) return null;
           return (
             <div key={group.label}>

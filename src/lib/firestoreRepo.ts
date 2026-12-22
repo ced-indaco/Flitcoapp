@@ -241,7 +241,13 @@ function serializeIncident(
 function serializeAppUser(user: AppUser, isCreate: boolean): Record<string, unknown> {
   const email = normalizeEmail(user.email);
   const isCed = email === ADMIN_EMAIL;
-  const ruolo: AccessRole = isCed ? 'admin' : user.ruolo === 'gestione' ? 'gestione' : 'base';
+  const ruolo: AccessRole = isCed
+    ? 'admin'
+    : user.ruolo === 'gestione'
+      ? 'gestione'
+      : user.ruolo === 'prenotazioni'
+        ? 'prenotazioni'
+        : 'base';
   return cleanObject({
     email,
     nome: clip(user.nome, 120) || (isCed ? 'CED' : email),
@@ -271,7 +277,7 @@ function tsToString(val: unknown): string {
 /**
  * Determina il ruolo di accesso reale dell'utente autenticato:
  * - Admin: esclusivamente l'account verificato ced@indaco-servizi.eu
- * - Gestione / Base: verificati dal documento attivo in /app_users/{email}
+ * - Gestione / Prenotazioni / Base: verificati dal documento attivo in /app_users/{email}
  * - null: utente non autorizzato
  */
 export async function resolveUserAccess(
@@ -289,6 +295,7 @@ export async function resolveUserAccess(
     const data = snap.data();
     if (data.attivo !== true) return null;
     if (data.ruolo === 'gestione') return 'gestione';
+    if (data.ruolo === 'prenotazioni') return 'prenotazioni';
     if (data.ruolo === 'base') return 'base';
     return null;
   } catch {
@@ -336,7 +343,9 @@ export async function listAppUsers(): Promise<AppUser[]> {
           ? 'admin'
           : raw.ruolo === 'gestione'
             ? 'gestione'
-            : 'base';
+            : raw.ruolo === 'prenotazioni'
+              ? 'prenotazioni'
+              : 'base';
       return {
         id: email,
         email,
@@ -447,6 +456,56 @@ export async function loadAllFleetData(): Promise<FleetData> {
     };
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'fleet');
+  }
+}
+
+/**
+ * Carica esclusivamente i dati necessari alla sezione Prenotazioni
+ * per rispettare i permessi minimi degli utenti con ruolo "Prenotazioni".
+ */
+export async function loadBookingOnlyData(): Promise<FleetData> {
+  try {
+    const [vehSnap, drvSnap, bkgSnap] = await Promise.all([
+      getDocs(query(collection(db, 'vehicles'), limit(200))),
+      getDocs(query(collection(db, 'drivers'), limit(300))),
+      getDocs(query(collection(db, 'bookings'), limit(400))),
+    ]);
+
+    return {
+      vehicles: vehSnap.docs.map((d) => {
+        const raw = d.data();
+        return {
+          ...(raw as Omit<Vehicle, 'id' | 'createdAt'>),
+          id: d.id,
+          createdAt: tsToString(raw.createdAt),
+        };
+      }),
+      drivers: drvSnap.docs.map((d) => {
+        const raw = d.data();
+        return {
+          ...(raw as Omit<Driver, 'id' | 'createdAt'>),
+          id: d.id,
+          scadenzaPatente: (raw.scadenzaPatente as string) || '',
+          createdAt: tsToString(raw.createdAt),
+        };
+      }),
+      bookings: bkgSnap.docs.map((d) => {
+        const raw = d.data();
+        return {
+          ...(raw as Omit<Booking, 'id' | 'createdAt'>),
+          id: d.id,
+          fotoRitiroIds: Array.isArray(raw.fotoRitiroIds) ? raw.fotoRitiroIds : [],
+          fotoConsegnaIds: Array.isArray(raw.fotoConsegnaIds) ? raw.fotoConsegnaIds : [],
+          createdAt: tsToString(raw.createdAt),
+        };
+      }),
+      maintenance: [],
+      inspections: [],
+      insurances: [],
+      incidents: [],
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'bookings_scope');
   }
 }
 

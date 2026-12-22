@@ -64,6 +64,7 @@ export function BookingsView({
   preselectedVehicleId,
   openNewTrigger,
   onConsumeTriggers,
+  mobileMode = false,
 }: {
   vehicles: Vehicle[];
   drivers: Driver[];
@@ -91,6 +92,7 @@ export function BookingsView({
   preselectedVehicleId?: string | null;
   openNewTrigger?: boolean;
   onConsumeTriggers?: () => void;
+  mobileMode?: boolean;
 }) {
   const [filter, setFilter] = useState<'tutte' | 'prenotata' | 'in_corso'>('tutte');
   const [newOpen, setNewOpen] = useState(false);
@@ -126,52 +128,88 @@ export function BookingsView({
   const countInCorso = bookings.filter((b) => b.stato === 'in_corso').length;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight text-[#111827]">Prenotazioni</h2>
-          <p className="text-sm text-[#5b6472] mt-1">
-            Ciclo completo: prenotazione, ritiro con foto, segnalazioni in corso e consegna con calcolo km ACI.
-          </p>
+    <div className={mobileMode ? 'space-y-4 pb-24' : 'space-y-6'}>
+      {mobileMode ? (
+        <div className="space-y-3">
+          <div className="grid grid-cols-3 p-1 bg-[#eceff3] rounded-xl gap-1">
+            <button
+              type="button"
+              onClick={() => setFilter('tutte')}
+              className={`py-2.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                filter === 'tutte' ? 'bg-white text-[#0c1e35] shadow-sm' : 'text-[#5b6472]'
+              }`}
+            >
+              Tutte ({countPrenotata + countInCorso})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilter('prenotata')}
+              className={`py-2.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                filter === 'prenotata' ? 'bg-white text-[#0c1e35] shadow-sm' : 'text-[#5b6472]'
+              }`}
+            >
+              Ritiri ({countPrenotata})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilter('in_corso')}
+              className={`py-2.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                filter === 'in_corso' ? 'bg-white text-[#0c1e35] shadow-sm' : 'text-[#5b6472]'
+              }`}
+            >
+              In corso ({countInCorso})
+            </button>
+          </div>
         </div>
-        {canEdit ? (
-          <button type="button" onClick={() => setNewOpen(true)} className={btnPrimaryClass}>
-            <Plus className="w-4 h-4" />
-            Nuova prenotazione
-          </button>
-        ) : null}
-      </div>
+      ) : (
+        <>
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div>
+              <h2 className="text-2xl font-bold tracking-tight text-[#111827]">Prenotazioni</h2>
+              <p className="text-sm text-[#5b6472] mt-1">
+                Ciclo completo: prenotazione, ritiro con foto, segnalazioni in corso e consegna con calcolo km ACI.
+              </p>
+            </div>
+            {canEdit ? (
+              <button type="button" onClick={() => setNewOpen(true)} className={btnPrimaryClass}>
+                <Plus className="w-4 h-4" />
+                Nuova prenotazione
+              </button>
+            ) : null}
+          </div>
 
-      {/* Filter segmented control */}
-      <div className="inline-flex items-center p-1 bg-[#eceff3] rounded-lg">
-        <button
-          type="button"
-          onClick={() => setFilter('tutte')}
-          className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-            filter === 'tutte' ? 'bg-white text-[#111827] shadow-sm' : 'text-[#5b6472] hover:text-[#111827]'
-          }`}
-        >
-          Tutte ({countPrenotata + countInCorso})
-        </button>
-        <button
-          type="button"
-          onClick={() => setFilter('prenotata')}
-          className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-            filter === 'prenotata' ? 'bg-white text-[#111827] shadow-sm' : 'text-[#5b6472] hover:text-[#111827]'
-          }`}
-        >
-          Da ritirare ({countPrenotata})
-        </button>
-        <button
-          type="button"
-          onClick={() => setFilter('in_corso')}
-          className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-            filter === 'in_corso' ? 'bg-white text-[#111827] shadow-sm' : 'text-[#5b6472] hover:text-[#111827]'
-          }`}
-        >
-          In corso ({countInCorso})
-        </button>
-      </div>
+          {/* Filter segmented control */}
+          <div className="inline-flex items-center p-1 bg-[#eceff3] rounded-lg">
+            <button
+              type="button"
+              onClick={() => setFilter('tutte')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                filter === 'tutte' ? 'bg-white text-[#111827] shadow-sm' : 'text-[#5b6472] hover:text-[#111827]'
+              }`}
+            >
+              Tutte ({countPrenotata + countInCorso})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilter('prenotata')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                filter === 'prenotata' ? 'bg-white text-[#111827] shadow-sm' : 'text-[#5b6472] hover:text-[#111827]'
+              }`}
+            >
+              Da ritirare ({countPrenotata})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilter('in_corso')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                filter === 'in_corso' ? 'bg-white text-[#111827] shadow-sm' : 'text-[#5b6472] hover:text-[#111827]'
+              }`}
+            >
+              In corso ({countInCorso})
+            </button>
+          </div>
+        </>
+      )}
 
       {activeBookings.length === 0 ? (
         <EmptyState
@@ -181,7 +219,7 @@ export function BookingsView({
           onAction={canEdit ? () => setNewOpen(true) : undefined}
         />
       ) : (
-        <div className="space-y-4">
+        <div className={mobileMode ? 'space-y-3' : 'space-y-4'}>
           {activeBookings.map((b) => {
             const v = vehicleMap.get(b.vehicleId);
             const d = driverMap.get(b.driverId);
@@ -189,45 +227,49 @@ export function BookingsView({
             return (
               <article
                 key={b.id}
-                className="bg-white border border-[#e4e7ec] rounded-xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-5"
+                className={
+                  mobileMode
+                    ? 'bg-white border border-[#e4e7ec] rounded-2xl p-4 flex flex-col gap-3.5'
+                    : 'bg-white border border-[#e4e7ec] rounded-xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-5'
+                }
               >
-                <div className="flex items-start gap-4 min-w-0 flex-1">
+                <div className="flex items-start gap-3.5 min-w-0 flex-1">
                   <VehicleThumb
                     src={v?.immagineUrl}
                     alt={v ? `${v.marca} ${v.modello}` : 'Veicolo'}
                     plate={v?.targa}
-                    className="w-24 h-18"
+                    className={mobileMode ? 'w-18 h-14 shrink-0' : 'w-24 h-18'}
                   />
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <StatusText
                         label={inCorso ? 'In uso' : 'Prenotata'}
                         tone={inCorso ? 'warn' : 'info'}
                       />
                       <span className="text-[#d0d5dd]" aria-hidden="true">·</span>
                       <span className="plate-text text-xs font-semibold text-[#111827]">{v?.targa}</span>
-                      <span className="text-[#d0d5dd]" aria-hidden="true">·</span>
-                      <span className="text-sm font-semibold text-[#111827]">
-                        {v ? `${v.marca} ${v.modello}` : 'Veicolo'}
-                      </span>
                     </div>
 
-                    <p className="text-sm text-[#344054] mt-1.5">
-                      <span className="font-semibold text-[#111827]">
+                    <p className="text-sm font-semibold text-[#0c1e35] mt-0.5 truncate">
+                      {v ? `${v.marca} ${v.modello}` : 'Veicolo'}
+                    </p>
+
+                    <p className="text-sm text-[#344054] mt-1">
+                      <span className="font-medium text-[#111827]">
                         {d ? `${d.nome} ${d.cognome}` : 'Autista'}
                       </span>
-                      {d ? (
+                      {d && !mobileMode ? (
                         <span className="text-xs text-[#667085] ml-2">
                           Patente {d.numeroPatente} · {d.cellulare}
                         </span>
                       ) : null}
                     </p>
 
-                    <p className="text-xs text-[#5b6472] mt-1">
+                    <p className="text-xs text-[#5b6472] mt-1 line-clamp-2">
                       {b.destinazione} — {b.motivo}
                     </p>
 
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-xs text-[#667085] font-mono tabular-nums">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 text-xs text-[#667085] font-mono tabular-nums">
                       <span>Dal {formatDateTime(b.dataInizio)}</span>
                       <span>Al {formatDateTime(b.dataFine)}</span>
                       {inCorso && b.kmRitiro !== undefined ? (
@@ -250,13 +292,19 @@ export function BookingsView({
                 </div>
 
                 {canEdit ? (
-                  <div className="flex flex-wrap items-center gap-2 shrink-0 border-t lg:border-t-0 pt-3 lg:pt-0 border-[#e4e7ec]">
+                  <div
+                    className={
+                      mobileMode
+                        ? 'grid grid-cols-2 gap-2 pt-3 border-t border-[#e4e7ec]'
+                        : 'flex flex-wrap items-center gap-2 shrink-0 border-t lg:border-t-0 pt-3 lg:pt-0 border-[#e4e7ec]'
+                    }
+                  >
                     {!inCorso ? (
                       <>
                         <button
                           type="button"
                           onClick={() => setPickupTarget(b)}
-                          className={btnPrimaryClass}
+                          className={`${btnPrimaryClass} ${mobileMode ? 'min-h-[44px] w-full justify-center' : ''}`}
                         >
                           <Play className="w-3.5 h-3.5" />
                           Registra ritiro
@@ -264,7 +312,7 @@ export function BookingsView({
                         <button
                           type="button"
                           onClick={() => setCancelTarget(b)}
-                          className={btnSecondaryClass}
+                          className={`${btnSecondaryClass} ${mobileMode ? 'min-h-[44px] w-full justify-center' : ''}`}
                         >
                           Annulla
                         </button>
@@ -274,7 +322,7 @@ export function BookingsView({
                         <button
                           type="button"
                           onClick={() => setReportTarget(b)}
-                          className={btnSecondaryClass}
+                          className={`${btnSecondaryClass} ${mobileMode ? 'min-h-[44px] w-full justify-center' : ''}`}
                         >
                           <AlertTriangle className="w-3.5 h-3.5 text-[#b45309]" />
                           Segnalazione
@@ -282,10 +330,10 @@ export function BookingsView({
                         <button
                           type="button"
                           onClick={() => setReturnTarget(b)}
-                          className={btnPrimaryClass}
+                          className={`${btnPrimaryClass} ${mobileMode ? 'min-h-[44px] w-full justify-center' : ''}`}
                         >
                           <CheckCircle2 className="w-4 h-4" />
-                          Registra consegna
+                          Consegna
                         </button>
                       </>
                     )}
@@ -296,6 +344,19 @@ export function BookingsView({
           })}
         </div>
       )}
+
+      {mobileMode && canEdit ? (
+        <div className="fixed inset-x-0 bottom-0 z-20 bg-white/95 backdrop-blur border-t border-[#e4e7ec] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <button
+            type="button"
+            onClick={() => setNewOpen(true)}
+            className={`${btnPrimaryClass} w-full min-h-[48px] text-sm font-semibold justify-center rounded-xl`}
+          >
+            <Plus className="w-4 h-4" />
+            Nuova prenotazione
+          </button>
+        </div>
+      ) : null}
 
       {/* New booking modal */}
       <NewBookingModal
