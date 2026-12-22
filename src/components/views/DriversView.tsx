@@ -22,6 +22,7 @@ import {
 export function DriversView({
   drivers,
   bookings,
+  canEdit,
   onSave,
   onDelete,
   openNewTrigger,
@@ -29,6 +30,7 @@ export function DriversView({
 }: {
   drivers: Driver[];
   bookings: Booking[];
+  canEdit: boolean;
   onSave: (driver: Driver) => void;
   onDelete: (id: string) => void;
   openNewTrigger?: boolean;
@@ -104,17 +106,19 @@ export function DriversView({
             <Download className="w-4 h-4" />
             Esporta CSV
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setEditing(null);
-              setFormOpen(true);
-            }}
-            className={btnPrimaryClass}
-          >
-            <Plus className="w-4 h-4" />
-            Nuovo autista
-          </button>
+          {canEdit ? (
+            <button
+              type="button"
+              onClick={() => {
+                setEditing(null);
+                setFormOpen(true);
+              }}
+              className={btnPrimaryClass}
+            >
+              <Plus className="w-4 h-4" />
+              Nuovo autista
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -132,11 +136,15 @@ export function DriversView({
         <EmptyState
           title="Nessun autista trovato"
           description="Gli utenti registrati in fase di prenotazione vengono salvati automaticamente in questa sezione."
-          actionLabel="Aggiungi autista"
-          onAction={() => {
-            setEditing(null);
-            setFormOpen(true);
-          }}
+          actionLabel={canEdit ? 'Aggiungi autista' : undefined}
+          onAction={
+            canEdit
+              ? () => {
+                  setEditing(null);
+                  setFormOpen(true);
+                }
+              : undefined
+          }
         />
       ) : (
         <div className="bg-white border border-[#e4e7ec] rounded-xl overflow-hidden">
@@ -150,7 +158,7 @@ export function DriversView({
                   <th className="py-3 px-4">Cellulare</th>
                   <th className="py-3 px-4">Email</th>
                   <th className="py-3 px-4 text-right">Prenotazioni</th>
-                  <th className="py-3 px-4 text-right">Azioni</th>
+                  {canEdit ? <th className="py-3 px-4 text-right">Azioni</th> : null}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#e4e7ec] text-sm">
@@ -188,29 +196,31 @@ export function DriversView({
                       <td className="py-3 px-4 text-right font-mono tabular-nums text-[#111827]">
                         {count}
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditing(d);
-                              setFormOpen(true);
-                            }}
-                            title="Modifica autista"
-                            className="p-1.5 text-[#5b6472] hover:text-[#111827] hover:bg-[#f2f4f7] rounded-md"
-                          >
-                            <Pencil className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(d)}
-                            title="Elimina autista"
-                            className="p-1.5 text-[#5b6472] hover:text-[#b91c1c] hover:bg-[#fef2f2] rounded-md"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
+                      {canEdit ? (
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditing(d);
+                                setFormOpen(true);
+                              }}
+                              title="Modifica autista"
+                              className="p-1.5 text-[#5b6472] hover:text-[#111827] hover:bg-[#f2f4f7] rounded-md"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(d)}
+                              title="Elimina autista"
+                              className="p-1.5 text-[#5b6472] hover:text-[#b91c1c] hover:bg-[#fef2f2] rounded-md"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      ) : null}
                     </tr>
                   );
                 })}

@@ -1,13 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { Camera, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Camera, FileText, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
   Driver,
+  IncidentCategory,
   IncidentRecord,
   IncidentSeverity,
   IncidentStatus,
   IncidentType,
   Vehicle,
 } from '../../types/fleet';
+import { FAULT_SHEET_PDF_URL } from '../../data/flitcoFleet';
 import { createId, formatDate, formatEuro, todayISO } from '../../lib/format';
 import {
   ConfirmDialog,
@@ -21,6 +23,14 @@ import {
   btnSecondaryClass,
   inputClass,
 } from '../ui';
+
+const INCIDENT_CATEGORIES: IncidentCategory[] = [
+  'Meccanico',
+  'Elettrico',
+  'Carrozzeria',
+  'Pneumatici',
+  'Altro',
+];
 
 const TYPE_LABEL: Record<IncidentType, string> = {
   incidente: 'Incidente',
@@ -45,6 +55,7 @@ export function IncidentsView({
   records,
   vehicles,
   drivers,
+  canEdit,
   onSave,
   onDelete,
   openNewTrigger,
@@ -53,6 +64,7 @@ export function IncidentsView({
   records: IncidentRecord[];
   vehicles: Vehicle[];
   drivers: Driver[];
+  canEdit: boolean;
   onSave: (record: IncidentRecord) => void;
   onDelete: (id: string) => void;
   openNewTrigger?: boolean;
@@ -100,17 +112,30 @@ export function IncidentsView({
             </span>
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setEditing(null);
-            setFormOpen(true);
-          }}
-          className={btnPrimaryClass}
-        >
-          <Plus className="w-4 h-4" />
-          Nuova segnalazione
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <a
+            href={FAULT_SHEET_PDF_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={btnSecondaryClass}
+          >
+            <FileText className="w-4 h-4" />
+            Scheda difetti PDF
+          </a>
+          {canEdit ? (
+            <button
+              type="button"
+              onClick={() => {
+                setEditing(null);
+                setFormOpen(true);
+              }}
+              className={btnPrimaryClass}
+            >
+              <Plus className="w-4 h-4" />
+              Nuova segnalazione
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <div className="inline-flex items-center p-1 bg-[#eceff3] rounded-lg">
@@ -132,11 +157,15 @@ export function IncidentsView({
         <EmptyState
           title="Nessuna segnalazione o incidente"
           description="Le segnalazioni inviate durante il ritiro/consegna e i sinistri aperti verranno raccolti qui."
-          actionLabel="Registra segnalazione"
-          onAction={() => {
-            setEditing(null);
-            setFormOpen(true);
-          }}
+          actionLabel={canEdit ? 'Registra segnalazione' : undefined}
+          onAction={
+            canEdit
+              ? () => {
+                  setEditing(null);
+                  setFormOpen(true);
+                }
+              : undefined
+          }
         />
       ) : (
         <div className="bg-white border border-[#e4e7ec] rounded-xl overflow-hidden">
@@ -170,7 +199,14 @@ export function IncidentsView({
                         <p className="plate-text text-xs text-[#667085]">{v?.targa}</p>
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
-                        <div className="text-[#111827] font-medium">{TYPE_LABEL[r.tipo]}</div>
+                        <div className="text-[#111827] font-medium">
+                          {TYPE_LABEL[r.tipo]}
+                          {r.categoriaProblema ? (
+                            <span className="text-xs font-normal text-[#667085] ml-1.5">
+                              · {r.categoriaProblema}
+                            </span>
+                          ) : null}
+                        </div>
                         <StatusText label={`Gravità ${sev.label.toLowerCase()}`} tone={sev.tone} />
                       </td>
                       <td className="py-3 px-4 max-w-[260px]">
@@ -207,25 +243,29 @@ export function IncidentsView({
                           >
                             <Camera className="w-4 h-4" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditing(r);
-                              setFormOpen(true);
-                            }}
-                            title="Modifica pratica"
-                            className="p-1.5 text-[#5b6472] hover:text-[#111827] hover:bg-[#f2f4f7] rounded-md"
-                          >
-                            <Pencil className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(r)}
-                            title="Elimina pratica"
-                            className="p-1.5 text-[#5b6472] hover:text-[#b91c1c] hover:bg-[#fef2f2] rounded-md"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          {canEdit ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditing(r);
+                                  setFormOpen(true);
+                                }}
+                                title="Modifica pratica"
+                                className="p-1.5 text-[#5b6472] hover:text-[#111827] hover:bg-[#f2f4f7] rounded-md"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget(r)}
+                                title="Elimina pratica"
+                                className="p-1.5 text-[#5b6472] hover:text-[#b91c1c] hover:bg-[#fef2f2] rounded-md"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </>
+                          ) : null}
                         </div>
                       </td>
                     </tr>
@@ -254,6 +294,14 @@ export function IncidentsView({
                 label={`Gravità ${SEVERITY_META[viewing.gravita].label.toLowerCase()}`}
                 tone={SEVERITY_META[viewing.gravita].tone}
               />
+              {viewing.categoriaProblema ? (
+                <>
+                  <span className="text-[#d0d5dd]">·</span>
+                  <span className="text-xs font-medium text-[#344054]">
+                    Categoria: {viewing.categoriaProblema}
+                  </span>
+                </>
+              ) : null}
               {viewing.constatazioneAmichevole ? (
                 <>
                   <span className="text-[#d0d5dd]">·</span>
@@ -331,6 +379,7 @@ function IncidentModal({
   const [driverId, setDriverId] = useState('');
   const [data, setData] = useState(todayISO());
   const [tipo, setTipo] = useState<IncidentType>('segnalazione');
+  const [categoriaProblema, setCategoriaProblema] = useState<IncidentCategory>('Meccanico');
   const [gravita, setGravita] = useState<IncidentSeverity>('bassa');
   const [stato, setStato] = useState<IncidentStatus>('aperta');
   const [luogo, setLuogo] = useState('');
@@ -347,6 +396,7 @@ function IncidentModal({
       setDriverId(initial.driverId || '');
       setData(initial.data);
       setTipo(initial.tipo);
+      setCategoriaProblema(initial.categoriaProblema || 'Altro');
       setGravita(initial.gravita);
       setStato(initial.stato);
       setLuogo(initial.luogo);
@@ -361,6 +411,7 @@ function IncidentModal({
       setDriverId('');
       setData(todayISO());
       setTipo('incidente');
+      setCategoriaProblema('Meccanico');
       setGravita('media');
       setStato('aperta');
       setLuogo('');
@@ -401,6 +452,7 @@ function IncidentModal({
             bookingId: initial?.bookingId,
             data,
             tipo,
+            categoriaProblema,
             gravita,
             stato,
             luogo: luogo.trim() || 'Non specificato',
@@ -460,6 +512,19 @@ function IncidentModal({
               <option value="aperta">Aperta</option>
               <option value="in_gestione">In gestione</option>
               <option value="chiusa">Chiusa</option>
+            </select>
+          </Field>
+          <Field label="Categoria problema (scheda difetti)" className="sm:col-span-2">
+            <select
+              value={categoriaProblema}
+              onChange={(e) => setCategoriaProblema(e.target.value as IncidentCategory)}
+              className={inputClass}
+            >
+              {INCIDENT_CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
             </select>
           </Field>
         </div>

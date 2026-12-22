@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { FileText, Pencil, Plus, Trash2 } from 'lucide-react';
 import { InspectionOutcome, InspectionRecord, Vehicle } from '../../types/fleet';
+import { SCADENZIARIO_PDF_URL } from '../../data/flitcoFleet';
 import {
   createId,
   formatDate,
@@ -30,6 +31,7 @@ const OUTCOME_LABEL: Record<InspectionOutcome, string> = {
 export function InspectionsView({
   records,
   vehicles,
+  canEdit,
   onSave,
   onDelete,
   openNewTrigger,
@@ -37,6 +39,7 @@ export function InspectionsView({
 }: {
   records: InspectionRecord[];
   vehicles: Vehicle[];
+  canEdit: boolean;
   onSave: (record: InspectionRecord) => void;
   onDelete: (id: string) => void;
   openNewTrigger?: boolean;
@@ -70,28 +73,45 @@ export function InspectionsView({
             Scadenziario revisioni ministeriali, esiti e centri autorizzati.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setEditing(null);
-            setFormOpen(true);
-          }}
-          className={btnPrimaryClass}
-        >
-          <Plus className="w-4 h-4" />
-          Nuova revisione
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <a
+            href={SCADENZIARIO_PDF_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={btnSecondaryClass}
+          >
+            <FileText className="w-4 h-4" />
+            Scadenziario PDF
+          </a>
+          {canEdit ? (
+            <button
+              type="button"
+              onClick={() => {
+                setEditing(null);
+                setFormOpen(true);
+              }}
+              className={btnPrimaryClass}
+            >
+              <Plus className="w-4 h-4" />
+              Nuova revisione
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {sorted.length === 0 ? (
         <EmptyState
           title="Nessuna revisione registrata"
           description="Inserisci le scadenze delle revisioni per ricevere avvisi nella panoramica."
-          actionLabel="Registra revisione"
-          onAction={() => {
-            setEditing(null);
-            setFormOpen(true);
-          }}
+          actionLabel={canEdit ? 'Registra revisione' : undefined}
+          onAction={
+            canEdit
+              ? () => {
+                  setEditing(null);
+                  setFormOpen(true);
+                }
+              : undefined
+          }
         />
       ) : (
         <div className="bg-white border border-[#e4e7ec] rounded-xl overflow-hidden">
@@ -106,7 +126,7 @@ export function InspectionsView({
                   <th className="py-3 px-4">Stato scadenza</th>
                   <th className="py-3 px-4">Esito</th>
                   <th className="py-3 px-4 text-right">Costo</th>
-                  <th className="py-3 px-4 text-right">Azioni</th>
+                  {canEdit ? <th className="py-3 px-4 text-right">Azioni</th> : null}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#e4e7ec] text-sm">
@@ -147,29 +167,31 @@ export function InspectionsView({
                       <td className="py-3 px-4 text-right font-mono tabular-nums text-[#111827] whitespace-nowrap">
                         {formatEuro(r.costo)}
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditing(r);
-                              setFormOpen(true);
-                            }}
-                            title="Modifica revisione"
-                            className="p-1.5 text-[#5b6472] hover:text-[#111827] hover:bg-[#f2f4f7] rounded-md"
-                          >
-                            <Pencil className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(r)}
-                            title="Elimina revisione"
-                            className="p-1.5 text-[#5b6472] hover:text-[#b91c1c] hover:bg-[#fef2f2] rounded-md"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
+                      {canEdit ? (
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditing(r);
+                                setFormOpen(true);
+                              }}
+                              title="Modifica revisione"
+                              className="p-1.5 text-[#5b6472] hover:text-[#111827] hover:bg-[#f2f4f7] rounded-md"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(r)}
+                              title="Elimina revisione"
+                              className="p-1.5 text-[#5b6472] hover:text-[#b91c1c] hover:bg-[#fef2f2] rounded-md"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      ) : null}
                     </tr>
                   );
                 })}

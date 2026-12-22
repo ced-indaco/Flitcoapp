@@ -3,6 +3,8 @@ import {
   Archive,
   Download,
   ExternalLink,
+  Eye,
+  FileText,
   LayoutGrid,
   List,
   Pencil,
@@ -13,15 +15,16 @@ import {
 import {
   AciCostInfo,
   FuelType,
-  UserRole,
   Vehicle,
   VehicleCategory,
   VehicleStatus,
 } from '../../types/fleet';
+import { MASTER_PDF_URL } from '../../data/flitcoFleet';
 import {
   createId,
   downloadCsv,
   formatAciRate,
+  formatDate,
   formatDateTime,
   formatKm,
   todayISO,
@@ -68,7 +71,7 @@ function statusMeta(stato: VehicleStatus): { label: string; tone: StatusTone } {
 
 export function VehiclesView({
   vehicles,
-  role,
+  canEdit,
   onSaveVehicle,
   onUpdateAci,
   onDecommission,
@@ -77,7 +80,7 @@ export function VehiclesView({
   onConsumeNewTrigger,
 }: {
   vehicles: Vehicle[];
-  role: UserRole;
+  canEdit: boolean;
   onSaveVehicle: (vehicle: Vehicle) => void;
   onUpdateAci: (vehicleId: string, costoKm: number, info?: AciCostInfo) => void;
   onDecommission: (vehicleId: string, data: string, motivo: string) => void;
@@ -91,6 +94,7 @@ export function VehiclesView({
   const [viewMode, setViewMode] = useState<'tabella' | 'schede'>('tabella');
 
   const [editing, setEditing] = useState<Vehicle | null>(null);
+  const [detailTarget, setDetailTarget] = useState<Vehicle | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [aciTarget, setAciTarget] = useState<Vehicle | null>(null);
   const [decommTarget, setDecommTarget] = useState<Vehicle | null>(null);
@@ -124,6 +128,7 @@ export function VehiclesView({
         v.marca.toLowerCase().includes(q) ||
         v.modello.toLowerCase().includes(q) ||
         (v.allestimento || '').toLowerCase().includes(q) ||
+        (v.numeroTelaio || '').toLowerCase().includes(q) ||
         v.sede.toLowerCase().includes(q)
       );
     });
@@ -193,6 +198,10 @@ export function VehiclesView({
         'Marca',
         'Modello',
         'Allestimento',
+        'Data immatricolazione',
+        'Telaio',
+        'Motorizzazione',
+        'Pneumatici omologati',
         'Anno',
         'Alimentazione',
         'Categoria',
@@ -207,6 +216,10 @@ export function VehiclesView({
         v.marca,
         v.modello,
         v.allestimento,
+        v.dataImmatricolazione,
+        v.numeroTelaio,
+        v.motorizzazione,
+        v.pneumaticiOmologati,
         v.anno,
         v.alimentazione,
         v.categoria,
@@ -233,7 +246,20 @@ export function VehiclesView({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
-          {role === 'ufficio' ? (
+          <a
+            href={MASTER_PDF_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={btnSecondaryClass}
+          >
+            <FileText className="w-4 h-4" />
+            Schede PDF flotta
+          </a>
+          <button type="button" onClick={handleExportCsv} className={btnSecondaryClass}>
+            <Download className="w-4 h-4" />
+            Esporta CSV
+          </button>
+          {canEdit ? (
             <>
               <button
                 type="button"
@@ -243,10 +269,6 @@ export function VehiclesView({
               >
                 <RefreshCw className={`w-4 h-4 ${batchLoading ? 'animate-spin' : ''}`} />
                 {batchLoading ? 'Aggiornamento ACI...' : 'Aggiorna costi ACI'}
-              </button>
-              <button type="button" onClick={handleExportCsv} className={btnSecondaryClass}>
-                <Download className="w-4 h-4" />
-                Esporta CSV
               </button>
               <button
                 type="button"
@@ -348,9 +370,9 @@ export function VehiclesView({
         <EmptyState
           title="Nessun veicolo trovato"
           description="Modifica i filtri di ricerca oppure aggiungi un nuovo veicolo al parco aziendale."
-          actionLabel={role === 'ufficio' ? 'Aggiungi veicolo' : undefined}
+          actionLabel={canEdit ? 'Aggiungi veicolo' : undefined}
           onAction={
-            role === 'ufficio'
+            canEdit
               ? () => {
                   setEditing(null);
                   setFormOpen(true);
@@ -391,8 +413,13 @@ export function VehiclesView({
                               {v.marca} {v.modello}
                             </p>
                             <p className="text-xs text-[#667085] truncate">
-                              {v.allestimento || v.categoria} · {v.anno} · {v.posti} posti
+                              {v.motorizzazione || v.allestimento || v.categoria} · {v.anno} · {v.posti} posti
                             </p>
+                            {v.numeroTelaio ? (
+                              <p className="text-[11px] font-mono text-[#667085] truncate">
+                                Telaio: {v.numeroTelaio}
+                              </p>
+                            ) : null}
                           </div>
                         </div>
                       </td>
@@ -405,26 +432,58 @@ export function VehiclesView({
                         {formatKm(v.kmAttuali)}
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => setAciTarget(v)}
-                          className="group inline-flex flex-col items-end hover:text-[#1d4ed8]"
-                          title="Verifica o aggiorna dalle tabelle ACI"
-                        >
-                          <span className="font-mono tabular-nums font-semibold text-[#111827] group-hover:text-[#1d4ed8]">
-                            {formatAciRate(v.costoKmAci)}
-                          </span>
-                          <span className="text-[11px] text-[#667085] group-hover:text-[#1d4ed8]">
-                            {v.aciInfo ? `ACI ${v.aciInfo.annoTabella}` : 'Aggiorna ACI'}
-                          </span>
-                        </button>
+                        {canEdit ? (
+                          <button
+                            type="button"
+                            onClick={() => setAciTarget(v)}
+                            className="group inline-flex flex-col items-end hover:text-[#1d4ed8]"
+                            title="Verifica o aggiorna dalle tabelle ACI"
+                          >
+                            <span className="font-mono tabular-nums font-semibold text-[#111827] group-hover:text-[#1d4ed8]">
+                              {formatAciRate(v.costoKmAci)}
+                            </span>
+                            <span className="text-[11px] text-[#667085] group-hover:text-[#1d4ed8]">
+                              {v.aciInfo ? `ACI ${v.aciInfo.annoTabella}` : 'Aggiorna ACI'}
+                            </span>
+                          </button>
+                        ) : (
+                          <div className="inline-flex flex-col items-end">
+                            <span className="font-mono tabular-nums font-semibold text-[#111827]">
+                              {v.costoKmAci > 0 ? formatAciRate(v.costoKmAci) : '—'}
+                            </span>
+                            {v.aciInfo ? (
+                              <span className="text-[11px] text-[#667085]">
+                                ACI {v.aciInfo.annoTabella}
+                              </span>
+                            ) : null}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 px-4">
                         <StatusText label={st.label} tone={st.tone} />
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
-                          {v.stato === 'disponibile' ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setDetailTarget(v)}
+                            title="Dettagli libretto e scheda"
+                            className="p-1.5 text-[#5b6472] hover:text-[#111827] hover:bg-[#f2f4f7] rounded-md transition-colors"
+                          >
+                            <Eye className="w-4 h-4" />
+                          </button>
+                          {v.schedaPdfUrl ? (
+                            <a
+                              href={v.schedaPdfUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title="Apri scheda verifica PDF"
+                              className="p-1.5 text-[#5b6472] hover:text-[#0b63e5] hover:bg-[#eff4ff] rounded-md transition-colors"
+                            >
+                              <FileText className="w-4 h-4" />
+                            </a>
+                          ) : null}
+                          {canEdit && v.stato === 'disponibile' ? (
                             <button
                               type="button"
                               onClick={() => onQuickBook(v.id)}
@@ -433,7 +492,7 @@ export function VehiclesView({
                               Prenota
                             </button>
                           ) : null}
-                          {role === 'ufficio' ? (
+                          {canEdit ? (
                             <>
                               <button
                                 type="button"
@@ -534,12 +593,28 @@ export function VehiclesView({
                         </p>
                       </div>
                     </div>
+                    {v.numeroTelaio ? (
+                      <p className="mt-2.5 text-[11px] font-mono text-[#667085] truncate">
+                        Telaio: {v.numeroTelaio}
+                      </p>
+                    ) : null}
+                    {v.schedaPdfUrl ? (
+                      <a
+                        href={v.schedaPdfUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-[#0b63e5] hover:underline"
+                      >
+                        <FileText className="w-3 h-3" />
+                        Scheda verifica PDF
+                      </a>
+                    ) : null}
                     {v.aciInfo?.fonteUrl ? (
                       <a
                         href={v.aciInfo.fonteUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="mt-2.5 inline-flex items-center gap-1 text-[11px] text-[#1d4ed8] hover:underline"
+                        className="mt-1 inline-flex items-center gap-1 text-[11px] text-[#1d4ed8] hover:underline"
                       >
                         <ExternalLink className="w-3 h-3" />
                         ACI {v.aciInfo.annoTabella} · aggiornato {formatDateTime(v.aciInfo.aggiornatoIl)}
@@ -547,8 +622,8 @@ export function VehiclesView({
                     ) : null}
                   </div>
 
-                  <div className="flex items-center gap-2 pt-2 border-t border-[#e4e7ec]">
-                    {v.stato === 'disponibile' ? (
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#e4e7ec]">
+                    {canEdit && v.stato === 'disponibile' ? (
                       <button
                         type="button"
                         onClick={() => onQuickBook(v.id)}
@@ -559,22 +634,31 @@ export function VehiclesView({
                     ) : null}
                     <button
                       type="button"
-                      onClick={() => setAciTarget(v)}
+                      onClick={() => setDetailTarget(v)}
                       className={`${btnSecondaryClass} py-2 px-3 text-xs`}
                     >
-                      ACI
+                      Dettagli
                     </button>
-                    {role === 'ufficio' ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditing(v);
-                          setFormOpen(true);
-                        }}
-                        className={`${btnSecondaryClass} py-2 px-3 text-xs`}
-                      >
-                        Modifica
-                      </button>
+                    {canEdit ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setAciTarget(v)}
+                          className={`${btnSecondaryClass} py-2 px-3 text-xs`}
+                        >
+                          ACI
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditing(v);
+                            setFormOpen(true);
+                          }}
+                          className={`${btnSecondaryClass} py-2 px-3 text-xs`}
+                        >
+                          Modifica
+                        </button>
+                      </>
                     ) : null}
                   </div>
                 </div>
@@ -583,6 +667,127 @@ export function VehiclesView({
           })}
         </div>
       )}
+
+      {/* Vehicle libretto detail modal */}
+      <Modal
+        open={Boolean(detailTarget)}
+        onClose={() => setDetailTarget(null)}
+        title={detailTarget ? `${detailTarget.marca} ${detailTarget.modello}` : ''}
+        subtitle={detailTarget ? `Targa ${detailTarget.targa} · ${detailTarget.categoria}` : undefined}
+        size="lg"
+        footer={
+          detailTarget ? (
+            <div className="flex items-center justify-between w-full gap-2">
+              {detailTarget.schedaPdfUrl ? (
+                <a
+                  href={detailTarget.schedaPdfUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={btnSecondaryClass}
+                >
+                  <FileText className="w-4 h-4" />
+                  Apri scheda verifica PDF
+                </a>
+              ) : (
+                <span />
+              )}
+              <div className="flex items-center gap-2">
+                {canEdit ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = detailTarget;
+                      setDetailTarget(null);
+                      setEditing(target);
+                      setFormOpen(true);
+                    }}
+                    className={btnPrimaryClass}
+                  >
+                    Modifica scheda
+                  </button>
+                ) : null}
+                <button type="button" onClick={() => setDetailTarget(null)} className={btnSecondaryClass}>
+                  Chiudi
+                </button>
+              </div>
+            </div>
+          ) : null
+        }
+      >
+        {detailTarget ? (
+          <div className="space-y-4 text-sm">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-[#fafbfc] p-4 rounded-xl border border-[#e4e7ec]">
+              <div>
+                <p className="text-xs text-[#667085]">Targa</p>
+                <p className="plate-text font-semibold text-[#0c1e35] mt-0.5">{detailTarget.targa}</p>
+              </div>
+              <div>
+                <p className="text-xs text-[#667085]">Data immatricolazione</p>
+                <p className="font-mono tabular-nums text-[#0c1e35] mt-0.5">
+                  {detailTarget.dataImmatricolazione
+                    ? formatDate(detailTarget.dataImmatricolazione)
+                    : detailTarget.anno}
+                </p>
+              </div>
+              <div className="sm:col-span-2">
+                <p className="text-xs text-[#667085]">Numero telaio</p>
+                <p className="font-mono text-[#0c1e35] mt-0.5 break-all">
+                  {detailTarget.numeroTelaio || '—'}
+                </p>
+              </div>
+              <div className="sm:col-span-2">
+                <p className="text-xs text-[#667085]">Motorizzazione (da libretto)</p>
+                <p className="text-[#0c1e35] mt-0.5">
+                  {detailTarget.motorizzazione || detailTarget.allestimento || '—'}
+                </p>
+              </div>
+              <div className="sm:col-span-2">
+                <p className="text-xs text-[#667085]">Pneumatici omologati</p>
+                <p className="font-mono text-xs text-[#0c1e35] mt-0.5">
+                  {detailTarget.pneumaticiOmologati || '—'}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-[#667085]">Chilometri rilevati</p>
+                <p className="font-mono tabular-nums font-semibold text-[#0c1e35] mt-0.5">
+                  {formatKm(detailTarget.kmAttuali)}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-[#667085]">Costo chilometrico ACI</p>
+                <p className="font-mono tabular-nums font-semibold text-[#0c1e35] mt-0.5">
+                  {detailTarget.costoKmAci > 0 ? formatAciRate(detailTarget.costoKmAci) : 'Da verificare'}
+                </p>
+              </div>
+              {detailTarget.scadenzaLocazione ? (
+                <div>
+                  <p className="text-xs text-[#667085]">Scadenza locazione</p>
+                  <p className="font-mono tabular-nums text-[#0c1e35] mt-0.5">
+                    {formatDate(detailTarget.scadenzaLocazione)}
+                  </p>
+                </div>
+              ) : null}
+              <div>
+                <p className="text-xs text-[#667085]">Stato operativo</p>
+                <div className="mt-0.5">
+                  <StatusText
+                    label={statusMeta(detailTarget.stato).label}
+                    tone={statusMeta(detailTarget.stato).tone}
+                  />
+                </div>
+              </div>
+            </div>
+            {detailTarget.note ? (
+              <div>
+                <p className="text-xs font-semibold text-[#5b6472] mb-1">Note operative</p>
+                <p className="text-[#344054] bg-[#fafbfc] p-3 rounded-lg border border-[#e4e7ec] leading-relaxed">
+                  {detailTarget.note}
+                </p>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </Modal>
 
       {/* Vehicle create/edit modal */}
       <VehicleFormModal
@@ -677,6 +882,12 @@ function VehicleFormModal({
   const [modello, setModello] = useState('');
   const [allestimento, setAllestimento] = useState('');
   const [anno, setAnno] = useState(String(new Date().getFullYear()));
+  const [dataImmatricolazione, setDataImmatricolazione] = useState('');
+  const [numeroTelaio, setNumeroTelaio] = useState('');
+  const [motorizzazione, setMotorizzazione] = useState('');
+  const [potenzaKw, setPotenzaKw] = useState('');
+  const [pneumaticiOmologati, setPneumaticiOmologati] = useState('');
+  const [scadenzaLocazione, setScadenzaLocazione] = useState('');
   const [alimentazione, setAlimentazione] = useState<FuelType>('Benzina');
   const [categoria, setCategoria] = useState<VehicleCategory>('Berlina');
   const [cilindrata, setCilindrata] = useState('');
@@ -685,7 +896,7 @@ function VehicleFormModal({
   const [kmAttuali, setKmAttuali] = useState('0');
   const [costoKmAci, setCostoKmAci] = useState('0.50');
   const [stato, setStato] = useState<VehicleStatus>('disponibile');
-  const [sede, setSede] = useState('Sede Milano');
+  const [sede, setSede] = useState('Sede operativa');
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
 
@@ -697,6 +908,12 @@ function VehicleFormModal({
       setModello(initial.modello);
       setAllestimento(initial.allestimento || '');
       setAnno(String(initial.anno));
+      setDataImmatricolazione(initial.dataImmatricolazione || '');
+      setNumeroTelaio(initial.numeroTelaio || '');
+      setMotorizzazione(initial.motorizzazione || '');
+      setPotenzaKw(initial.potenzaKw ? String(initial.potenzaKw) : '');
+      setPneumaticiOmologati(initial.pneumaticiOmologati || '');
+      setScadenzaLocazione(initial.scadenzaLocazione || '');
       setAlimentazione(initial.alimentazione);
       setCategoria(initial.categoria);
       setCilindrata(initial.cilindrata ? String(initial.cilindrata) : '');
@@ -713,15 +930,21 @@ function VehicleFormModal({
       setModello('');
       setAllestimento('');
       setAnno(String(new Date().getFullYear()));
-      setAlimentazione('Ibrida');
-      setCategoria('Berlina');
+      setDataImmatricolazione('');
+      setNumeroTelaio('');
+      setMotorizzazione('');
+      setPotenzaKw('');
+      setPneumaticiOmologati('');
+      setScadenzaLocazione('');
+      setAlimentazione('Diesel');
+      setCategoria('Furgone');
       setCilindrata('');
       setPotenzaCv('');
-      setPosti('5');
+      setPosti('3');
       setKmAttuali('0');
       setCostoKmAci('');
       setStato('disponibile');
-      setSede('Sede Milano');
+      setSede('Sede operativa');
       setNote('');
     }
     setError('');
@@ -741,6 +964,13 @@ function VehicleFormModal({
       modello: modello.trim(),
       allestimento: allestimento.trim() || undefined,
       anno: Number(anno) || new Date().getFullYear(),
+      dataImmatricolazione: dataImmatricolazione || undefined,
+      numeroTelaio: numeroTelaio.trim() || undefined,
+      motorizzazione: motorizzazione.trim() || undefined,
+      potenzaKw: potenzaKw ? Number(potenzaKw) : undefined,
+      pneumaticiOmologati: pneumaticiOmologati.trim() || undefined,
+      scadenzaLocazione: scadenzaLocazione || undefined,
+      schedaPdfUrl: initial?.schedaPdfUrl,
       alimentazione,
       categoria,
       cilindrata: cilindrata ? Number(cilindrata) : undefined,
@@ -750,7 +980,7 @@ function VehicleFormModal({
       costoKmAci: Number.isFinite(parsedAci) && parsedAci > 0 ? parsedAci : 0,
       aciInfo: initial?.aciInfo,
       stato,
-      sede: sede.trim() || 'Sede principale',
+      sede: sede.trim() || 'Sede operativa',
       immagineUrl: initial?.immagineUrl,
       note: note.trim() || undefined,
       createdAt: initial?.createdAt || todayISO(),
@@ -907,6 +1137,57 @@ function VehicleFormModal({
               <option value="in_uso">In uso</option>
               <option value="manutenzione">In officina</option>
             </select>
+          </Field>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <Field label="Data immatricolazione">
+            <input
+              type="date"
+              value={dataImmatricolazione}
+              onChange={(e) => setDataImmatricolazione(e.target.value)}
+              className={inputClass}
+            />
+          </Field>
+          <Field label="Scadenza locazione (se applicabile)">
+            <input
+              type="date"
+              value={scadenzaLocazione}
+              onChange={(e) => setScadenzaLocazione(e.target.value)}
+              className={inputClass}
+            />
+          </Field>
+          <Field label="Numero telaio">
+            <input
+              value={numeroTelaio}
+              onChange={(e) => setNumeroTelaio(e.target.value)}
+              placeholder="ZFA..."
+              className={`${inputClass} font-mono`}
+            />
+          </Field>
+          <Field label="Potenza (kW)">
+            <input
+              type="number"
+              value={potenzaKw}
+              onChange={(e) => setPotenzaKw(e.target.value)}
+              placeholder="75"
+              className={`${inputClass} font-mono tabular-nums`}
+            />
+          </Field>
+          <Field label="Motorizzazione (da libretto)" className="sm:col-span-2">
+            <input
+              value={motorizzazione}
+              onChange={(e) => setMotorizzazione(e.target.value)}
+              placeholder="es. 1499 cc / 75 kW (102 CV) - Euro 6E-bis"
+              className={inputClass}
+            />
+          </Field>
+          <Field label="Pneumatici omologati" className="sm:col-span-2">
+            <input
+              value={pneumaticiOmologati}
+              onChange={(e) => setPneumaticiOmologati(e.target.value)}
+              placeholder="es. 205/55 R17 95U | 205/60 R16 95U"
+              className={`${inputClass} font-mono`}
+            />
           </Field>
         </div>
         <Field label="Sede assegnazione">

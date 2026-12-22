@@ -1,19 +1,24 @@
 {
   "entities": {
-    "Admin": {
-      "title": "Admin",
-      "description": "Utenti abilitati al ruolo ufficio/amministratore della flotta.",
+    "AppUser": {
+      "title": "AppUser",
+      "description": "Utenti autorizzati all'accesso a FLITCO con livello di permessi Base, Gestione o Admin (solo CED).",
       "type": "object",
       "properties": {
         "email": { "type": "string", "maxLength": 160 },
-        "displayName": { "type": "string", "maxLength": 120 },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "nome": { "type": "string", "maxLength": 120 },
+        "reparto": { "type": "string", "maxLength": 80 },
+        "ruolo": { "type": "string", "enum": ["base", "gestione", "admin"] },
+        "attivo": { "type": "boolean" },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["email", "createdAt"]
+      "required": ["email", "nome", "ruolo", "attivo", "createdAt", "updatedAt"]
     },
     "Vehicle": {
       "title": "Vehicle",
-      "description": "Veicolo aziendale operativo o dismesso.",
+      "description": "Veicolo aziendale operativo o dismesso completo di dati da libretto di circolazione.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -22,6 +27,13 @@
         "modello": { "type": "string", "maxLength": 80 },
         "allestimento": { "type": "string", "maxLength": 120 },
         "anno": { "type": "integer" },
+        "dataImmatricolazione": { "type": "string", "maxLength": 32 },
+        "numeroTelaio": { "type": "string", "maxLength": 120 },
+        "motorizzazione": { "type": "string", "maxLength": 120 },
+        "potenzaKw": { "type": "integer" },
+        "pneumaticiOmologati": { "type": "string", "maxLength": 240 },
+        "scadenzaLocazione": { "type": "string", "maxLength": 32 },
+        "schedaPdfUrl": { "type": "string", "maxLength": 500 },
         "alimentazione": {
           "type": "string",
           "enum": ["Benzina", "Diesel", "Ibrida", "Plug-in Hybrid", "Elettrica", "GPL", "Metano"]
@@ -107,10 +119,7 @@
         "dataFine": { "type": "string", "maxLength": 32 },
         "destinazione": { "type": "string", "maxLength": 200 },
         "motivo": { "type": "string", "maxLength": 400 },
-        "stato": {
-          "type": "string",
-          "enum": ["prenotata", "in_corso", "completata", "annullata"]
-        },
+        "stato": { "type": "string", "enum": ["prenotata", "in_corso", "completata", "annullata"] },
         "dataRitiroEffettiva": { "type": "string", "maxLength": 32 },
         "kmRitiro": { "type": "integer" },
         "carburanteRitiro": { "type": "string", "enum": ["Riserva", "1/4", "1/2", "3/4", "Pieno"] },
@@ -207,10 +216,7 @@
         "vehicleId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "compagnia": { "type": "string", "maxLength": 120 },
         "numeroPolizza": { "type": "string", "maxLength": 80 },
-        "tipologia": {
-          "type": "string",
-          "enum": ["RCA", "RCA + Furto/Incendio", "Kasko Completa", "Mini Kasko"]
-        },
+        "tipologia": { "type": "string", "enum": ["RCA", "RCA + Furto/Incendio", "Kasko Completa", "Mini Kasko"] },
         "dataInizio": { "type": "string", "maxLength": 32 },
         "dataScadenza": { "type": "string", "maxLength": 32 },
         "premioAnnuo": { "type": "number" },
@@ -245,6 +251,7 @@
         "bookingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "data": { "type": "string", "maxLength": 32 },
         "tipo": { "type": "string", "enum": ["incidente", "danno", "guasto", "segnalazione"] },
+        "categoriaProblema": { "type": "string", "enum": ["Meccanico", "Elettrico", "Carrozzeria", "Pneumatici", "Altro"] },
         "gravita": { "type": "string", "enum": ["bassa", "media", "alta"] },
         "luogo": { "type": "string", "maxLength": 200 },
         "descrizione": { "type": "string", "maxLength": 1500 },
@@ -272,9 +279,9 @@
     }
   },
   "firestore": {
-    "/admins/{adminId}": {
-      "schema": { "$ref": "#/entities/Admin" },
-      "description": "Elenco degli amministratori/ufficio abilitati alla gestione completa della flotta."
+    "/app_users/{userEmail}": {
+      "schema": { "$ref": "#/entities/AppUser" },
+      "description": "Utenti autorizzati con modalità Base (sola lettura), Gestione (modifica/creazione/eliminazione) o Admin (solo CED)."
     },
     "/vehicles/{vehicleId}": {
       "schema": { "$ref": "#/entities/Vehicle" },
@@ -290,15 +297,15 @@
     },
     "/maintenance/{recordId}": {
       "schema": { "$ref": "#/entities/Maintenance" },
-      "description": "Tagliandi e interventi di manutenzione gestiti dall'ufficio."
+      "description": "Tagliandi e interventi di manutenzione."
     },
     "/inspections/{recordId}": {
       "schema": { "$ref": "#/entities/Inspection" },
-      "description": "Revisioni ministeriali gestite dall'ufficio."
+      "description": "Revisioni ministeriali."
     },
     "/insurances/{recordId}": {
       "schema": { "$ref": "#/entities/Insurance" },
-      "description": "Polizze assicurative gestite dall'ufficio."
+      "description": "Polizze assicurative."
     },
     "/incidents/{recordId}": {
       "schema": { "$ref": "#/entities/Incident" },

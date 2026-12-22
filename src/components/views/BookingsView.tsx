@@ -1,14 +1,16 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, Camera, CheckCircle2, Play, Plus } from 'lucide-react';
+import { AlertTriangle, Camera, CheckCircle2, FileText, Play, Plus } from 'lucide-react';
 import {
   Booking,
   Driver,
   FuelLevel,
+  IncidentCategory,
   IncidentRecord,
   IncidentSeverity,
   IncidentType,
   Vehicle,
 } from '../../types/fleet';
+import { FAULT_SHEET_PDF_URL } from '../../data/flitcoFleet';
 import {
   createId,
   formatDateTime,
@@ -32,11 +34,28 @@ import {
 } from '../ui';
 
 const FUEL_LEVELS: FuelLevel[] = ['Riserva', '1/4', '1/2', '3/4', 'Pieno'];
+const INCIDENT_CATEGORIES: IncidentCategory[] = [
+  'Meccanico',
+  'Elettrico',
+  'Carrozzeria',
+  'Pneumatici',
+  'Altro',
+];
+const PRESERVICE_CHECKLIST = [
+  'Vano motore e livelli (olio, refrigerante, freni, lavavetri)',
+  'Pneumatici e ruote (pressione, usura, ruota di scorta)',
+  'Luci e visibilità (fari, frecce, tergicristalli, specchi)',
+  'Freni, sterzo e spie (assenza anomalie sul cruscotto)',
+  'Dispositivi di sicurezza (triangolo, gilet, kit, estintore)',
+  'Abitacolo e vano carico (pulizia, cinture, fissaggio carico)',
+  'Documentazione a bordo (libretto, assicurazione, revisione)',
+];
 
 export function BookingsView({
   vehicles,
   drivers,
   bookings,
+  canEdit,
   onCreateBooking,
   onPickup,
   onReturn,
@@ -49,6 +68,7 @@ export function BookingsView({
   vehicles: Vehicle[];
   drivers: Driver[];
   bookings: Booking[];
+  canEdit: boolean;
   onCreateBooking: (booking: Booking, newDriver?: Driver) => void;
   onPickup: (
     bookingId: string,
@@ -81,11 +101,11 @@ export function BookingsView({
   const [detailTarget, setDetailTarget] = useState<Booking | null>(null);
 
   React.useEffect(() => {
-    if (openNewTrigger || preselectedVehicleId) {
+    if (canEdit && (openNewTrigger || preselectedVehicleId)) {
       setNewOpen(true);
       onConsumeTriggers?.();
     }
-  }, [openNewTrigger, preselectedVehicleId, onConsumeTriggers]);
+  }, [canEdit, openNewTrigger, preselectedVehicleId, onConsumeTriggers]);
 
   const vehicleMap = useMemo(() => new Map(vehicles.map((v) => [v.id, v])), [vehicles]);
   const driverMap = useMemo(() => new Map(drivers.map((d) => [d.id, d])), [drivers]);
@@ -114,10 +134,12 @@ export function BookingsView({
             Ciclo completo: prenotazione, ritiro con foto, segnalazioni in corso e consegna con calcolo km ACI.
           </p>
         </div>
-        <button type="button" onClick={() => setNewOpen(true)} className={btnPrimaryClass}>
-          <Plus className="w-4 h-4" />
-          Nuova prenotazione
-        </button>
+        {canEdit ? (
+          <button type="button" onClick={() => setNewOpen(true)} className={btnPrimaryClass}>
+            <Plus className="w-4 h-4" />
+            Nuova prenotazione
+          </button>
+        ) : null}
       </div>
 
       {/* Filter segmented control */}
@@ -155,8 +177,8 @@ export function BookingsView({
         <EmptyState
           title="Nessuna prenotazione attiva"
           description="Crea una nuova prenotazione scegliendo un veicolo disponibile e un autista (verrà salvato automaticamente nell’anagrafica autisti)."
-          actionLabel="Crea prenotazione"
-          onAction={() => setNewOpen(true)}
+          actionLabel={canEdit ? 'Crea prenotazione' : undefined}
+          onAction={canEdit ? () => setNewOpen(true) : undefined}
         />
       ) : (
         <div className="space-y-4">
@@ -227,46 +249,48 @@ export function BookingsView({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0 border-t lg:border-t-0 pt-3 lg:pt-0 border-[#e4e7ec]">
-                  {!inCorso ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setPickupTarget(b)}
-                        className={btnPrimaryClass}
-                      >
-                        <Play className="w-3.5 h-3.5" />
-                        Registra ritiro
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setCancelTarget(b)}
-                        className={btnSecondaryClass}
-                      >
-                        Annulla
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setReportTarget(b)}
-                        className={btnSecondaryClass}
-                      >
-                        <AlertTriangle className="w-3.5 h-3.5 text-[#b45309]" />
-                        Segnalazione
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setReturnTarget(b)}
-                        className={btnPrimaryClass}
-                      >
-                        <CheckCircle2 className="w-4 h-4" />
-                        Registra consegna
-                      </button>
-                    </>
-                  )}
-                </div>
+                {canEdit ? (
+                  <div className="flex flex-wrap items-center gap-2 shrink-0 border-t lg:border-t-0 pt-3 lg:pt-0 border-[#e4e7ec]">
+                    {!inCorso ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setPickupTarget(b)}
+                          className={btnPrimaryClass}
+                        >
+                          <Play className="w-3.5 h-3.5" />
+                          Registra ritiro
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCancelTarget(b)}
+                          className={btnSecondaryClass}
+                        >
+                          Annulla
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setReportTarget(b)}
+                          className={btnSecondaryClass}
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5 text-[#b45309]" />
+                          Segnalazione
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setReturnTarget(b)}
+                          className={btnPrimaryClass}
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          Registra consegna
+                        </button>
+                      </>
+                    )}
+                  </div>
+                ) : null}
               </article>
             );
           })}
@@ -702,6 +726,7 @@ function PickupModal({
   const [carburante, setCarburante] = useState<FuelLevel>('Pieno');
   const [note, setNote] = useState('');
   const [fotoIds, setFotoIds] = useState<string[]>([]);
+  const [checkedItems, setCheckedItems] = useState<Record<number, boolean>>({});
 
   React.useEffect(() => {
     if (!open || !booking) return;
@@ -710,9 +735,14 @@ function PickupModal({
     setCarburante('Pieno');
     setNote('');
     setFotoIds([]);
+    setCheckedItems({});
   }, [open, booking, vehicle]);
 
   if (!booking) return null;
+
+  const toggleItem = (idx: number) => {
+    setCheckedItems((prev) => ({ ...prev, [idx]: !prev[idx] }));
+  };
 
   return (
     <Modal
@@ -728,15 +758,19 @@ function PickupModal({
           </button>
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
+              const okCount = PRESERVICE_CHECKLIST.filter((_, idx) => checkedItems[idx]).length;
+              const checklistSummary =
+                okCount > 0 ? `Verifica pre-servizio OK: ${okCount}/${PRESERVICE_CHECKLIST.length} punti.` : '';
+              const combinedNotes = [checklistSummary, note.trim()].filter(Boolean).join(' ');
               onConfirm({
                 dataRitiroEffettiva: dataRitiro,
                 kmRitiro: Number(kmRitiro) || 0,
                 carburanteRitiro: carburante,
-                noteRitiro: note.trim(),
+                noteRitiro: combinedNotes,
                 fotoRitiroIds: fotoIds,
-              })
-            }
+              });
+            }}
             className={btnPrimaryClass}
           >
             Conferma ritiro
@@ -776,6 +810,41 @@ function PickupModal({
               ))}
             </select>
           </Field>
+        </div>
+
+        <div className="p-3.5 rounded-xl bg-[#fafbfc] border border-[#e4e7ec] space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-[#0c1e35]">
+              Checklist verifica periodica pre-servizio
+            </p>
+            {vehicle?.schedaPdfUrl ? (
+              <a
+                href={vehicle.schedaPdfUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0b63e5] hover:underline"
+              >
+                <FileText className="w-3 h-3" />
+                Modulo PDF {vehicle.targa}
+              </a>
+            ) : null}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            {PRESERVICE_CHECKLIST.map((item, idx) => (
+              <label
+                key={item}
+                className="flex items-start gap-2 text-xs text-[#344054] cursor-pointer py-0.5"
+              >
+                <input
+                  type="checkbox"
+                  checked={Boolean(checkedItems[idx])}
+                  onChange={() => toggleItem(idx)}
+                  className="mt-0.5 w-3.5 h-3.5 rounded border-[#d0d5dd] accent-[#0b63e5]"
+                />
+                <span>{item}</span>
+              </label>
+            ))}
+          </div>
         </div>
 
         <Field label="Condizioni e note di partenza">
@@ -828,6 +897,7 @@ function ReturnModal({
   const [fotoIds, setFotoIds] = useState<string[]>([]);
   const [hasIssue, setHasIssue] = useState(false);
   const [issueType, setIssueType] = useState<IncidentType>('segnalazione');
+  const [issueCategory, setIssueCategory] = useState<IncidentCategory>('Meccanico');
   const [issueSeverity, setIssueSeverity] = useState<IncidentSeverity>('bassa');
   const [issueText, setIssueText] = useState('');
   const [issueLocation, setIssueLocation] = useState('');
@@ -842,6 +912,7 @@ function ReturnModal({
     setFotoIds([]);
     setHasIssue(false);
     setIssueType('segnalazione');
+    setIssueCategory('Meccanico');
     setIssueSeverity('bassa');
     setIssueText('');
     setIssueLocation('');
@@ -873,6 +944,7 @@ function ReturnModal({
           bookingId: booking.id,
           data: dataConsegna.slice(0, 10),
           tipo: issueType,
+          categoriaProblema: issueCategory,
           gravita: issueSeverity,
           luogo: issueLocation.trim() || booking.destinazione,
           descrizione: issueText.trim(),
@@ -1015,7 +1087,20 @@ function ReturnModal({
                   <option value="alta">Alta (fermo veicolo)</option>
                 </select>
               </Field>
-              <Field label="Luogo evento" className="sm:col-span-2">
+              <Field label="Categoria problema">
+                <select
+                  value={issueCategory}
+                  onChange={(e) => setIssueCategory(e.target.value as IncidentCategory)}
+                  className={inputClass}
+                >
+                  {INCIDENT_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Luogo evento">
                 <input
                   value={issueLocation}
                   onChange={(e) => setIssueLocation(e.target.value)}
@@ -1023,6 +1108,17 @@ function ReturnModal({
                   className={inputClass}
                 />
               </Field>
+              <div className="sm:col-span-2">
+                <a
+                  href={FAULT_SHEET_PDF_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0b63e5] hover:underline"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  Apri modulo cartaceo segnalazione difetti (PDF)
+                </a>
+              </div>
               <Field label="Descrizione" required className="sm:col-span-2">
                 <textarea
                   rows={2}
@@ -1054,6 +1150,7 @@ function QuickReportModal({
   onSubmit: (incident: IncidentRecord) => void;
 }) {
   const [tipo, setTipo] = useState<IncidentType>('segnalazione');
+  const [categoriaProblema, setCategoriaProblema] = useState<IncidentCategory>('Meccanico');
   const [gravita, setGravita] = useState<IncidentSeverity>('bassa');
   const [luogo, setLuogo] = useState('');
   const [descrizione, setDescrizione] = useState('');
@@ -1063,6 +1160,7 @@ function QuickReportModal({
   React.useEffect(() => {
     if (!open || !booking) return;
     setTipo('segnalazione');
+    setCategoriaProblema('Meccanico');
     setGravita('bassa');
     setLuogo(booking.destinazione);
     setDescrizione('');
@@ -1098,6 +1196,7 @@ function QuickReportModal({
                 bookingId: booking.id,
                 data: todayISO(),
                 tipo,
+                categoriaProblema,
                 gravita,
                 luogo: luogo.trim() || booking.destinazione,
                 descrizione: descrizione.trim(),
@@ -1138,10 +1237,34 @@ function QuickReportModal({
               <option value="alta">Alta (fermo veicolo)</option>
             </select>
           </Field>
+          <Field label="Categoria problema">
+            <select
+              value={categoriaProblema}
+              onChange={(e) => setCategoriaProblema(e.target.value as IncidentCategory)}
+              className={inputClass}
+            >
+              {INCIDENT_CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Luogo">
+            <input value={luogo} onChange={(e) => setLuogo(e.target.value)} className={inputClass} />
+          </Field>
         </div>
-        <Field label="Luogo">
-          <input value={luogo} onChange={(e) => setLuogo(e.target.value)} className={inputClass} />
-        </Field>
+        <div>
+          <a
+            href={FAULT_SHEET_PDF_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0b63e5] hover:underline"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            Apri modulo cartaceo segnalazione difetti (PDF)
+          </a>
+        </div>
         <Field label="Descrizione" required>
           <textarea
             rows={3}

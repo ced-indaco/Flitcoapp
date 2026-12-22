@@ -5,10 +5,12 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { User, onAuthStateChanged, signOut } from 'firebase/auth';
-import { Download, Menu, RefreshCw } from 'lucide-react';
+import { Download, FileUp, LogOut, Menu, RefreshCw, ShieldAlert } from 'lucide-react';
 import {
+  AccessRole,
   AciCostInfo,
   AppSection,
+  AppUser,
   Booking,
   Driver,
   FleetData,
@@ -17,27 +19,30 @@ import {
   InspectionRecord,
   InsuranceRecord,
   MaintenanceRecord,
-  UserRole,
   Vehicle,
 } from './types/fleet';
-import { auth } from './lib/firebase';
+import { ADMIN_EMAIL, auth } from './lib/firebase';
 import {
   cancelBookingAtomic,
-  checkIsAdmin,
   createBookingAtomic,
   decommissionVehicleDoc,
+  deleteAppUserDoc,
   deleteDriverDoc,
   deleteIncidentDoc,
   deleteInspectionDoc,
   deleteInsuranceDoc,
   deleteMaintenanceDoc,
   deleteVehicleDoc,
+  ensureCedAdminDoc,
+  importOfficialFlitcoFleet,
+  listAppUsers,
   loadAllFleetData,
   recordPickupAtomic,
   recordReturnAtomic,
+  resolveUserAccess,
   restoreVehicleDoc,
-  seedInitialFleetToFirestore,
   updateVehicleAciDoc,
+  upsertAppUserDoc,
   upsertDriverDoc,
   upsertIncidentDoc,
   upsertInspectionDoc,
@@ -45,11 +50,11 @@ import {
   upsertMaintenanceDoc,
   upsertVehicleDoc,
 } from './lib/firestoreRepo';
-import { createSeedData } from './data/seed';
+import { createFlitcoRealFleetData } from './data/flitcoFleet';
 import { exportFleetJson } from './lib/storage';
 import { AuthScreen } from './components/AuthScreen';
 import { Sidebar } from './components/Sidebar';
-import { btnPrimaryClass } from './components/ui';
+import { StatusText, btnPrimaryClass, btnSecondaryClass } from './components/ui';
 import { OverviewView } from './components/views/OverviewView';
 import { VehiclesView } from './components/views/VehiclesView';
 import { BookingsView } from './components/views/BookingsView';
@@ -60,6 +65,7 @@ import { InsurancesView } from './components/views/InsurancesView';
 import { IncidentsView } from './components/views/IncidentsView';
 import { DecommissionedView } from './components/views/DecommissionedView';
 import { DriversView } from './components/views/DriversView';
+import { UsersView } from './components/views/UsersView';
 
 const SECTION_LABELS: Record<AppSection, string> = {
   panoramica: 'Panoramica',
@@ -72,6 +78,16 @@ const SECTION_LABELS: Record<AppSection, string> = {
   incidenti: 'Incidenti',
   dismessi: 'Veicoli dismessi',
   autisti: 'Autisti',
+  utenti: 'Utenti',
+};
+
+const ROLE_HEADER_META: Record<
+  AccessRole,
+  { label: string; tone: 'ok' | 'info' | 'neutral' }
+> = {
+  admin: { label: 'Admin · CED', tone: 'info' },
+  gestione: { label: 'Gestione', tone: 'ok' },
+  base: { label: 'Base · Sola lettura', tone: 'neutral' },
 };
 
 const EMPTY_FLEET: FleetData = {
@@ -87,13 +103,13 @@ const EMPTY_FLEET: FleetData = {
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
-  const [isAdminUser, setIsAdminUser] = useState(false);
-  const [roleView, setRoleView] = useState<UserRole>('autista');
+  const [accessRole, setAccessRole] = useState<AccessRole | null>(null);
 
   const [data, setData] = useState<FleetData>(EMPTY_FLEET);
+  const [appUsers, setAppUsers] = useState<AppUser[]>([]);
   const [loadingData, setLoadingData] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
-  const [seeding, setSeeding] = useState(false);
+  const [importingPdf, setImportingPdf] = useState(false);
 
   const [activeSection, setActiveSection] = useState<AppSection>('panoramica');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -101,19 +117,28 @@ export default function App() {
   const [newBookingTrigger, setNewBookingTrigger] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
+  const isAdmin = accessRole === 'admin';
+  const canEdit = accessRole === 'gestione' || accessRole === 'admin';
+
   const notify = useCallback((message: string) => {
     setToast(message);
     window.setTimeout(() => {
       setToast((curr) => (curr === message ? null : curr));
-    }, 3600);
+    }, 4000);
   }, []);
 
-  const refreshData = useCallback(async (uid: string, adminFlag: boolean) => {
+  const refreshData = useCallback(async (role: AccessRole) => {
     setLoadingData(true);
     setSyncError(null);
     try {
-      const loaded = await loadAllFleetData(uid, adminFlag);
+      const loaded = await loadAllFleetData();
       setData(loaded);
+      if (role === 'admin' || role === 'gestione') {
+        const usersList = await listAppUsers();
+        setAppUsers(usersList);
+      } else {
+        setAppUsers([]);
+      }
     } catch (err) {
       setSyncError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -125,34 +150,38 @@ export default function App() {
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       if (!nextUser) {
-        setIsAdminUser(false);
-        setRoleView('autista');
+        setAccessRole(null);
         setData(EMPTY_FLEET);
+        setAppUsers([]);
         setAuthReady(true);
         return;
       }
-      const adminFlag = await checkIsAdmin(nextUser.uid, nextUser.email, nextUser.emailVerified);
-      setIsAdminUser(adminFlag);
-      setRoleView(adminFlag ? 'ufficio' : 'autista');
+      const resolved = await resolveUserAccess(nextUser.email, nextUser.emailVerified);
+      setAccessRole(resolved);
+      if (resolved === 'admin') {
+        try {
+          await ensureCedAdminDoc();
+        } catch {
+          // Non bloccante: riprovato all'import o nella sezione Utenti
+        }
+      }
       setAuthReady(true);
-      await refreshData(nextUser.uid, adminFlag);
+      if (resolved) {
+        await refreshData(resolved);
+      } else {
+        setData(EMPTY_FLEET);
+        setAppUsers([]);
+      }
     });
     return unsubscribe;
   }, [refreshData]);
 
-  // If a non-admin switches out or role changes to autista, move off office-only views
+  // Gli utenti Base non accedono alla sezione Utenti
   useEffect(() => {
-    if (roleView === 'autista') {
-      if (
-        activeSection === 'tagliandi' ||
-        activeSection === 'revisioni' ||
-        activeSection === 'assicurazioni' ||
-        activeSection === 'dismessi'
-      ) {
-        setActiveSection('panoramica');
-      }
+    if (accessRole === 'base' && activeSection === 'utenti') {
+      setActiveSection('panoramica');
     }
-  }, [roleView, activeSection]);
+  }, [accessRole, activeSection]);
 
   const counts = useMemo(
     () => ({
@@ -165,26 +194,68 @@ export default function App() {
       incidentiAperti: data.incidents.filter((i) => i.stato !== 'chiusa').length,
       dismessi: data.vehicles.filter((v) => v.stato === 'dismesso').length,
       autisti: data.drivers.length,
+      utenti: Math.max(1, appUsers.length),
     }),
-    [data],
+    [data, appUsers],
   );
 
-  const handleSeedDemo = async () => {
-    if (!user || !isAdminUser) return;
-    setSeeding(true);
+  // Controlla se tutti i 9 veicoli reali delle schede PDF sono già presenti
+  const missingOfficialVehicles = useMemo(() => {
+    const officialIds = createFlitcoRealFleetData().vehicles.map((v) => v.id);
+    const present = new Set(data.vehicles.map((v) => v.id));
+    return officialIds.filter((id) => !present.has(id)).length;
+  }, [data.vehicles]);
+
+  const handleImportOfficialPdfFleet = async () => {
+    if (!user || !isAdmin) return;
+    setImportingPdf(true);
     try {
-      await seedInitialFleetToFirestore(user.uid, createSeedData());
-      await refreshData(user.uid, true);
-      notify('Flotta dimostrativa caricata sul database Firebase flitco.');
+      await ensureCedAdminDoc();
+      const officialFleet = createFlitcoRealFleetData();
+      const result = await importOfficialFlitcoFleet(officialFleet, data);
+      await refreshData('admin');
+      notify(
+        `Flotta PDF importata su Firebase: ${result.vehicles} veicoli, ${result.maintenance} tagliandi e ${result.inspections} revisioni.`,
+      );
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Errore durante il caricamento iniziale.');
+      notify(
+        err instanceof Error ? err.message : 'Errore durante l’importazione delle schede PDF.',
+      );
     } finally {
-      setSeeding(false);
+      setImportingPdf(false);
+    }
+  };
+
+  // Handlers: Utenti (solo Admin CED)
+  const handleSaveAppUser = async (appUser: AppUser, isCreate: boolean) => {
+    if (!isAdmin) return;
+    try {
+      await upsertAppUserDoc(appUser, isCreate);
+      setAppUsers((prev) =>
+        isCreate
+          ? [...prev, appUser]
+          : prev.map((u) => (u.email === appUser.email ? appUser : u)),
+      );
+      notify(`Utente ${appUser.nome} (${appUser.ruolo}) salvato.`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Errore salvataggio utente.');
+    }
+  };
+
+  const handleDeleteAppUser = async (email: string) => {
+    if (!isAdmin) return;
+    try {
+      await deleteAppUserDoc(email);
+      setAppUsers((prev) => prev.filter((u) => u.email !== email.toLowerCase()));
+      notify('Accesso utente revocato.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Errore rimozione utente.');
     }
   };
 
   // Handlers: Vehicles
   const handleSaveVehicle = async (vehicle: Vehicle) => {
+    if (!canEdit) return;
     const exists = data.vehicles.some((v) => v.id === vehicle.id);
     try {
       await upsertVehicleDoc(vehicle, !exists);
@@ -201,6 +272,7 @@ export default function App() {
   };
 
   const handleUpdateAci = async (vehicleId: string, costoKm: number, info?: AciCostInfo) => {
+    if (!canEdit) return;
     try {
       await updateVehicleAciDoc(vehicleId, costoKm, info);
       setData((prev) => ({
@@ -216,6 +288,7 @@ export default function App() {
   };
 
   const handleDecommissionVehicle = async (vehicleId: string, date: string, reason: string) => {
+    if (!canEdit) return;
     try {
       await decommissionVehicleDoc(vehicleId, date, reason);
       setData((prev) => ({
@@ -233,6 +306,7 @@ export default function App() {
   };
 
   const handleRestoreVehicle = async (vehicleId: string) => {
+    if (!canEdit) return;
     try {
       await restoreVehicleDoc(vehicleId);
       setData((prev) => ({
@@ -250,6 +324,7 @@ export default function App() {
   };
 
   const handleDeleteVehiclePermanent = async (vehicleId: string) => {
+    if (!canEdit) return;
     try {
       await deleteVehicleDoc(vehicleId);
       setData((prev) => ({
@@ -264,7 +339,7 @@ export default function App() {
 
   // Handlers: Bookings lifecycle
   const handleCreateBooking = async (booking: Booking, newDriver?: Driver) => {
-    if (!user) return;
+    if (!user || !canEdit) return;
     try {
       await createBookingAtomic(booking, user.uid, newDriver);
       setData((prev) => ({
@@ -295,6 +370,7 @@ export default function App() {
       fotoRitiroIds: string[];
     },
   ) => {
+    if (!canEdit) return;
     const target = data.bookings.find((b) => b.id === bookingId);
     const veh = target ? data.vehicles.find((v) => v.id === target.vehicleId) : undefined;
     if (!target || !veh) return;
@@ -329,7 +405,7 @@ export default function App() {
     },
     linkedIncident?: IncidentRecord,
   ) => {
-    if (!user) return;
+    if (!user || !canEdit) return;
     const target = data.bookings.find((b) => b.id === bookingId);
     const veh = target ? data.vehicles.find((v) => v.id === target.vehicleId) : undefined;
     if (!target || !veh) return;
@@ -363,6 +439,7 @@ export default function App() {
   };
 
   const handleCancelBooking = async (bookingId: string) => {
+    if (!canEdit) return;
     const target = data.bookings.find((b) => b.id === bookingId);
     if (!target) return;
     try {
@@ -384,6 +461,7 @@ export default function App() {
 
   // Office registries
   const handleSaveMaintenance = async (rec: MaintenanceRecord) => {
+    if (!canEdit) return;
     const exists = data.maintenance.some((r) => r.id === rec.id);
     try {
       await upsertMaintenanceDoc(rec, !exists);
@@ -400,6 +478,7 @@ export default function App() {
   };
 
   const handleDeleteMaintenance = async (id: string) => {
+    if (!canEdit) return;
     try {
       await deleteMaintenanceDoc(id);
       setData((prev) => ({
@@ -413,6 +492,7 @@ export default function App() {
   };
 
   const handleSaveInspection = async (rec: InspectionRecord) => {
+    if (!canEdit) return;
     const exists = data.inspections.some((r) => r.id === rec.id);
     try {
       await upsertInspectionDoc(rec, !exists);
@@ -429,6 +509,7 @@ export default function App() {
   };
 
   const handleDeleteInspection = async (id: string) => {
+    if (!canEdit) return;
     try {
       await deleteInspectionDoc(id);
       setData((prev) => ({
@@ -442,6 +523,7 @@ export default function App() {
   };
 
   const handleSaveInsurance = async (rec: InsuranceRecord) => {
+    if (!canEdit) return;
     const exists = data.insurances.some((r) => r.id === rec.id);
     try {
       await upsertInsuranceDoc(rec, !exists);
@@ -458,6 +540,7 @@ export default function App() {
   };
 
   const handleDeleteInsurance = async (id: string) => {
+    if (!canEdit) return;
     try {
       await deleteInsuranceDoc(id);
       setData((prev) => ({
@@ -471,7 +554,7 @@ export default function App() {
   };
 
   const handleSaveIncident = async (rec: IncidentRecord) => {
-    if (!user) return;
+    if (!user || !canEdit) return;
     const exists = data.incidents.some((r) => r.id === rec.id);
     try {
       await upsertIncidentDoc(rec, user.uid, !exists);
@@ -494,6 +577,7 @@ export default function App() {
   };
 
   const handleDeleteIncident = async (id: string) => {
+    if (!canEdit) return;
     try {
       await deleteIncidentDoc(id);
       setData((prev) => ({
@@ -507,7 +591,7 @@ export default function App() {
   };
 
   const handleSaveDriver = async (drv: Driver) => {
-    if (!user) return;
+    if (!user || !canEdit) return;
     const exists = data.drivers.some((d) => d.id === drv.id);
     try {
       await upsertDriverDoc(drv, user.uid, !exists);
@@ -524,6 +608,7 @@ export default function App() {
   };
 
   const handleDeleteDriver = async (id: string) => {
+    if (!canEdit) return;
     try {
       await deleteDriverDoc(id);
       setData((prev) => ({
@@ -555,22 +640,62 @@ export default function App() {
     return <AuthScreen />;
   }
 
+  if (!accessRole) {
+    return (
+      <div className="min-h-screen bg-[#f6f7f9] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white border border-[#e4e7ec] rounded-2xl p-8 text-center space-y-5">
+          <img
+            src="/assets/aistudio/FLITCO_banner_blu_3d7156a1.png"
+            alt="FLITCO"
+            className="h-9 w-auto mx-auto object-contain"
+          />
+          <div className="w-12 h-12 mx-auto rounded-xl bg-[#fef3f2] text-[#b42318] flex items-center justify-center">
+            <ShieldAlert className="w-6 h-6" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-lg font-bold text-[#0c1e35]">Account non abilitato</h1>
+            <p className="text-sm text-[#5b6472] leading-relaxed">
+              L’indirizzo <span className="font-mono text-[#0c1e35] break-all">{user.email}</span> non è
+              ancora autorizzato ad accedere a FLITCO oppure è stato disabilitato.
+            </p>
+            <p className="text-xs text-[#667085]">
+              Richiedi l’abilitazione (Base o Gestione) all’account amministratore{' '}
+              <span className="font-mono text-[#0c1e35]">CED ({ADMIN_EMAIL})</span>.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => signOut(auth)}
+            className={`${btnSecondaryClass} w-full`}
+          >
+            <LogOut className="w-4 h-4" />
+            Esci e cambia account
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const openQuickBookingForVehicle = (vehicleId: string) => {
+    if (!canEdit) return;
     setPreselectedVehicleId(vehicleId);
     setActiveSection('prenotazioni');
   };
 
   const openNewBooking = () => {
+    if (!canEdit) return;
     setNewBookingTrigger(true);
     setActiveSection('prenotazioni');
   };
+
+  const headerRole = ROLE_HEADER_META[accessRole];
 
   return (
     <div className="min-h-screen bg-[#f6f7f9] text-[#0c1e35] flex">
       <Sidebar
         activeSection={activeSection}
         onSelect={setActiveSection}
-        role={roleView}
+        accessRole={accessRole}
         counts={counts}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
@@ -595,39 +720,24 @@ export default function App() {
                 alt="FLITCO"
                 className="w-5 h-5 rounded object-contain hidden sm:block shrink-0"
               />
-              <span className="text-[#475467] font-medium hidden sm:inline whitespace-nowrap">FLITCO</span>
+              <span className="text-[#475467] font-medium hidden sm:inline whitespace-nowrap">
+                FLITCO
+              </span>
               <span className="text-[#d0d5dd] hidden sm:inline">/</span>
-              <h1 className="font-semibold text-[#0c1e35] truncate">{SECTION_LABELS[activeSection]}</h1>
+              <h1 className="font-semibold text-[#0c1e35] truncate">
+                {SECTION_LABELS[activeSection]}
+              </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
-            {isAdminUser ? (
-              <div className="inline-flex items-center p-1 bg-[#eceff3] rounded-lg" role="group" aria-label="Ruolo vista">
-                <button
-                  type="button"
-                  onClick={() => setRoleView('ufficio')}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    roleView === 'ufficio' ? 'bg-white text-[#0c1e35] shadow-sm' : 'text-[#5b6472] hover:text-[#0c1e35]'
-                  }`}
-                >
-                  Ufficio
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRoleView('autista')}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    roleView === 'autista' ? 'bg-white text-[#0c1e35] shadow-sm' : 'text-[#5b6472] hover:text-[#0c1e35]'
-                  }`}
-                >
-                  Autista
-                </button>
-              </div>
-            ) : null}
+          <div className="flex items-center gap-3 shrink-0">
+            <span className="hidden sm:inline-flex">
+              <StatusText label={headerRole.label} tone={headerRole.tone} />
+            </span>
 
             <button
               type="button"
-              onClick={() => refreshData(user.uid, isAdminUser)}
+              onClick={() => refreshData(accessRole)}
               disabled={loadingData}
               title="Aggiorna dati da Firebase"
               className="p-2 text-[#5b6472] hover:text-[#0c1e35] hover:bg-[#f2f4f7] rounded-lg transition-colors"
@@ -656,23 +766,24 @@ export default function App() {
             </div>
           ) : null}
 
-          {!loadingData && isAdminUser && data.vehicles.length === 0 ? (
-            <div className="p-5 rounded-xl bg-white border border-[#e4e7ec] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          {!loadingData && isAdmin && missingOfficialVehicles > 0 ? (
+            <div className="p-5 rounded-xl bg-white border border-[#e4e7ec] flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div>
                 <h3 className="text-base font-semibold text-[#0c1e35]">
-                  Database Firebase collegato e vuoto
+                  Flotta ufficiale pronta dalle schede PDF allegate
                 </h3>
                 <p className="text-sm text-[#5b6472] mt-0.5">
-                  Puoi iniziare aggiungendo i tuoi veicoli reali oppure caricare una flotta dimostrativa con 6 veicoli, autisti, scadenze e prenotazioni.
+                  Importa su Firestore i 9 veicoli aziendali (con telaio, immatricolazione, pneumatici e schede PDF), i 12 tagliandi programmati e le 9 revisioni ministeriali.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={handleSeedDemo}
-                disabled={seeding}
+                onClick={handleImportOfficialPdfFleet}
+                disabled={importingPdf}
                 className={btnPrimaryClass}
               >
-                {seeding ? 'Caricamento...' : 'Carica dati dimostrativi'}
+                <FileUp className="w-4 h-4" />
+                {importingPdf ? 'Importazione in corso...' : 'Importa flotta dalle schede PDF'}
               </button>
             </div>
           ) : null}
@@ -686,7 +797,8 @@ export default function App() {
               {activeSection === 'panoramica' ? (
                 <OverviewView
                   data={data}
-                  role={roleView}
+                  accessRole={accessRole}
+                  canEdit={canEdit}
                   onNavigate={setActiveSection}
                   onOpenNewBooking={openNewBooking}
                 />
@@ -695,7 +807,7 @@ export default function App() {
               {activeSection === 'veicoli' ? (
                 <VehiclesView
                   vehicles={data.vehicles}
-                  role={roleView}
+                  canEdit={canEdit}
                   onSaveVehicle={handleSaveVehicle}
                   onUpdateAci={handleUpdateAci}
                   onDecommission={handleDecommissionVehicle}
@@ -708,6 +820,7 @@ export default function App() {
                   vehicles={data.vehicles}
                   drivers={data.drivers}
                   bookings={data.bookings}
+                  canEdit={canEdit}
                   onCreateBooking={handleCreateBooking}
                   onPickup={handlePickup}
                   onReturn={handleReturn}
@@ -730,28 +843,31 @@ export default function App() {
                 />
               ) : null}
 
-              {activeSection === 'tagliandi' && isAdminUser ? (
+              {activeSection === 'tagliandi' ? (
                 <MaintenanceView
                   records={data.maintenance}
                   vehicles={data.vehicles}
+                  canEdit={canEdit}
                   onSave={handleSaveMaintenance}
                   onDelete={handleDeleteMaintenance}
                 />
               ) : null}
 
-              {activeSection === 'revisioni' && isAdminUser ? (
+              {activeSection === 'revisioni' ? (
                 <InspectionsView
                   records={data.inspections}
                   vehicles={data.vehicles}
+                  canEdit={canEdit}
                   onSave={handleSaveInspection}
                   onDelete={handleDeleteInspection}
                 />
               ) : null}
 
-              {activeSection === 'assicurazioni' && isAdminUser ? (
+              {activeSection === 'assicurazioni' ? (
                 <InsurancesView
                   records={data.insurances}
                   vehicles={data.vehicles}
+                  canEdit={canEdit}
                   onSave={handleSaveInsurance}
                   onDelete={handleDeleteInsurance}
                 />
@@ -762,14 +878,16 @@ export default function App() {
                   records={data.incidents}
                   vehicles={data.vehicles}
                   drivers={data.drivers}
+                  canEdit={canEdit}
                   onSave={handleSaveIncident}
                   onDelete={handleDeleteIncident}
                 />
               ) : null}
 
-              {activeSection === 'dismessi' && isAdminUser ? (
+              {activeSection === 'dismessi' ? (
                 <DecommissionedView
                   vehicles={data.vehicles}
+                  canEdit={canEdit}
                   onRestore={handleRestoreVehicle}
                   onDeletePermanent={handleDeleteVehiclePermanent}
                 />
@@ -779,8 +897,18 @@ export default function App() {
                 <DriversView
                   drivers={data.drivers}
                   bookings={data.bookings}
+                  canEdit={canEdit}
                   onSave={handleSaveDriver}
                   onDelete={handleDeleteDriver}
+                />
+              ) : null}
+
+              {activeSection === 'utenti' && accessRole !== 'base' ? (
+                <UsersView
+                  users={appUsers}
+                  isAdmin={isAdmin}
+                  onSaveUser={handleSaveAppUser}
+                  onDeleteUser={handleDeleteAppUser}
                 />
               ) : null}
             </>

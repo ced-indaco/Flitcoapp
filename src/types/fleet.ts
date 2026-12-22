@@ -8,9 +8,21 @@ export type AppSection =
   | 'assicurazioni'
   | 'incidenti'
   | 'dismessi'
-  | 'autisti';
+  | 'autisti'
+  | 'utenti';
 
-export type UserRole = 'ufficio' | 'autista';
+export type AccessRole = 'base' | 'gestione' | 'admin';
+
+export interface AppUser {
+  id: string; // email lowercased
+  email: string;
+  nome: string;
+  reparto?: string;
+  ruolo: AccessRole;
+  attivo: boolean;
+  note?: string;
+  createdAt: string;
+}
 
 export type FuelType =
   | 'Benzina'
@@ -61,6 +73,13 @@ export interface Vehicle {
   modello: string;
   allestimento?: string;
   anno: number;
+  dataImmatricolazione?: string;
+  numeroTelaio?: string;
+  motorizzazione?: string;
+  potenzaKw?: number;
+  pneumaticiOmologati?: string;
+  scadenzaLocazione?: string;
+  schedaPdfUrl?: string;
   alimentazione: FuelType;
   categoria: VehicleCategory;
   cilindrata?: number;
@@ -100,7 +119,7 @@ export interface Booking {
   id: string;
   vehicleId: string;
   driverId: string;
-  dataInizio: string; // ISO datetime-local or YYYY-MM-DDTHH:mm
+  dataInizio: string;
   dataFine: string;
   destinazione: string;
   motivo: string;
@@ -127,7 +146,7 @@ export type MaintenanceStatus = 'programmato' | 'completato';
 export interface MaintenanceRecord {
   id: string;
   vehicleId: string;
-  data: string; // YYYY-MM-DD
+  data: string;
   km: number;
   prossimoKm?: number;
   prossimaData?: string;
@@ -170,6 +189,7 @@ export interface InsuranceRecord {
 }
 
 export type IncidentType = 'incidente' | 'danno' | 'guasto' | 'segnalazione';
+export type IncidentCategory = 'Meccanico' | 'Elettrico' | 'Carrozzeria' | 'Pneumatici' | 'Altro';
 export type IncidentSeverity = 'bassa' | 'media' | 'alta';
 export type IncidentStatus = 'aperta' | 'in_gestione' | 'chiusa';
 
@@ -180,6 +200,7 @@ export interface IncidentRecord {
   bookingId?: string;
   data: string;
   tipo: IncidentType;
+  categoriaProblema?: IncidentCategory;
   gravita: IncidentSeverity;
   luogo: string;
   descrizione: string;

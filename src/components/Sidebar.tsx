@@ -9,11 +9,12 @@ import {
   LayoutDashboard,
   LogOut,
   ShieldCheck,
+  UserCog,
   Users,
   Wrench,
   X,
 } from 'lucide-react';
-import { AppSection, UserRole } from '../types/fleet';
+import { AccessRole, AppSection } from '../types/fleet';
 
 interface NavGroup {
   label: string;
@@ -22,14 +23,20 @@ interface NavGroup {
     label: string;
     icon: React.ComponentType<{ className?: string }>;
     count?: number;
-    officeOnly?: boolean;
+    hideForBase?: boolean;
   }>;
 }
+
+const ROLE_LABEL: Record<AccessRole, string> = {
+  admin: 'Admin (CED)',
+  gestione: 'Gestione',
+  base: 'Base · Sola lettura',
+};
 
 export function Sidebar({
   activeSection,
   onSelect,
-  role,
+  accessRole,
   counts,
   mobileOpen,
   onCloseMobile,
@@ -38,7 +45,7 @@ export function Sidebar({
 }: {
   activeSection: AppSection;
   onSelect: (section: AppSection) => void;
-  role: UserRole;
+  accessRole: AccessRole;
   counts: {
     veicoli: number;
     prenotazioni: number;
@@ -49,6 +56,7 @@ export function Sidebar({
     incidentiAperti: number;
     dismessi: number;
     autisti: number;
+    utenti: number;
   };
   mobileOpen: boolean;
   onCloseMobile: () => void;
@@ -68,15 +76,15 @@ export function Sidebar({
       label: 'Parco Veicoli',
       items: [
         { id: 'veicoli', label: 'Veicoli', icon: Car, count: counts.veicoli },
-        { id: 'dismessi', label: 'Veicoli dismessi', icon: Archive, count: counts.dismessi, officeOnly: true },
+        { id: 'dismessi', label: 'Veicoli dismessi', icon: Archive, count: counts.dismessi },
       ],
     },
     {
       label: 'Scadenze e Ufficio',
       items: [
-        { id: 'tagliandi', label: 'Tagliandi', icon: Wrench, count: counts.tagliandi, officeOnly: true },
-        { id: 'revisioni', label: 'Revisioni', icon: ClipboardCheck, count: counts.revisioni, officeOnly: true },
-        { id: 'assicurazioni', label: 'Assicurazioni', icon: ShieldCheck, count: counts.assicurazioni, officeOnly: true },
+        { id: 'tagliandi', label: 'Tagliandi', icon: Wrench, count: counts.tagliandi },
+        { id: 'revisioni', label: 'Revisioni', icon: ClipboardCheck, count: counts.revisioni },
+        { id: 'assicurazioni', label: 'Assicurazioni', icon: ShieldCheck, count: counts.assicurazioni },
       ],
     },
     {
@@ -84,6 +92,7 @@ export function Sidebar({
       items: [
         { id: 'incidenti', label: 'Incidenti', icon: AlertTriangle, count: counts.incidentiAperti },
         { id: 'autisti', label: 'Autisti', icon: Users, count: counts.autisti },
+        { id: 'utenti', label: 'Utenti', icon: UserCog, count: counts.utenti, hideForBase: true },
       ],
     },
   ];
@@ -118,7 +127,9 @@ export function Sidebar({
 
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-6" aria-label="Menu principale">
         {groups.map((group) => {
-          const visibleItems = group.items.filter((item) => role === 'ufficio' || !item.officeOnly);
+          const visibleItems = group.items.filter(
+            (item) => accessRole !== 'base' || !item.hideForBase,
+          );
           if (!visibleItems.length) return null;
           return (
             <div key={group.label}>
@@ -142,7 +153,11 @@ export function Sidebar({
                         }`}
                       >
                         <span className="flex items-center gap-2.5 min-w-0 truncate">
-                          <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#0b63e5]' : 'text-[#667085]'}`} />
+                          <Icon
+                            className={`w-4 h-4 shrink-0 ${
+                              isActive ? 'text-[#0b63e5]' : 'text-[#667085]'
+                            }`}
+                          />
                           <span className="truncate">{item.label}</span>
                         </span>
                         {typeof item.count === 'number' ? (
@@ -171,7 +186,7 @@ export function Sidebar({
       <div className="px-4 py-3.5 border-t border-[#e4e7ec] shrink-0 space-y-2.5">
         <div className="min-w-0">
           <p className="text-xs font-semibold text-[#0c1e35] truncate">
-            {role === 'ufficio' ? 'Ruolo Ufficio' : 'Ruolo Autista'}
+            {ROLE_LABEL[accessRole]}
           </p>
           {userEmail ? <p className="text-[11px] text-[#667085] truncate">{userEmail}</p> : null}
         </div>

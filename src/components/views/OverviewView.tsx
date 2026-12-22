@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { ArrowRight } from 'lucide-react';
-import { AppSection, FleetData, UserRole } from '../../types/fleet';
+import { AccessRole, AppSection, FleetData } from '../../types/fleet';
 import { daysUntil, formatDate, formatDateTime, formatKm } from '../../lib/format';
 import { StatusText, VehicleThumb, btnPrimaryClass, btnSecondaryClass } from '../ui';
 
@@ -16,12 +16,14 @@ interface DeadlineItem {
 
 export function OverviewView({
   data,
-  role,
+  accessRole,
+  canEdit,
   onNavigate,
   onOpenNewBooking,
 }: {
   data: FleetData;
-  role: UserRole;
+  accessRole: AccessRole;
+  canEdit: boolean;
   onNavigate: (section: AppSection) => void;
   onOpenNewBooking: () => void;
 }) {
@@ -126,21 +128,23 @@ export function OverviewView({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold tracking-tight text-[#111827]">
-            {role === 'ufficio' ? 'Quadro operativo della flotta' : 'Area prenotazioni autisti'}
+            Quadro operativo della flotta
           </h2>
           <p className="text-sm text-[#5b6472] mt-1">
-            {role === 'ufficio'
-              ? 'Stato dei veicoli aziendali, prenotazioni attive, scadenze di ufficio e segnalazioni aperte.'
-              : 'Prenota un veicolo disponibile, registra ritiro e consegna con foto o invia una segnalazione.'}
+            {accessRole === 'base'
+              ? 'Modalità consultazione (sola lettura): stato dei veicoli, prenotazioni, scadenze e segnalazioni.'
+              : 'Stato dei veicoli aziendali, prenotazioni attive, scadenze di ufficio e segnalazioni aperte.'}
           </p>
         </div>
         <div className="flex items-center gap-2.5 shrink-0">
           <button type="button" onClick={() => onNavigate('veicoli')} className={btnSecondaryClass}>
             Vedi veicoli
           </button>
-          <button type="button" onClick={onOpenNewBooking} className={btnPrimaryClass}>
-            Nuova prenotazione
-          </button>
+          {canEdit ? (
+            <button type="button" onClick={onOpenNewBooking} className={btnPrimaryClass}>
+              Nuova prenotazione
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -213,13 +217,15 @@ export function OverviewView({
           {activeBookings.length === 0 ? (
             <div className="px-5 py-10 text-center">
               <p className="text-sm font-medium text-[#344054]">Nessuna prenotazione attiva al momento</p>
-              <button
-                type="button"
-                onClick={onOpenNewBooking}
-                className="mt-3 text-sm font-semibold text-[#1d4ed8] hover:underline"
-              >
-                Prenota ora un veicolo
-              </button>
+              {canEdit ? (
+                <button
+                  type="button"
+                  onClick={onOpenNewBooking}
+                  className="mt-3 text-sm font-semibold text-[#1d4ed8] hover:underline"
+                >
+                  Prenota ora un veicolo
+                </button>
+              ) : null}
             </div>
           ) : (
             <div className="divide-y divide-[#e4e7ec]">

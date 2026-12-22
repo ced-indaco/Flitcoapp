@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Check, FileText, Pencil, Plus, Trash2 } from 'lucide-react';
 import { MaintenanceRecord, MaintenanceStatus, Vehicle } from '../../types/fleet';
+import { SCADENZIARIO_PDF_URL } from '../../data/flitcoFleet';
 import { createId, formatDate, formatEuro, formatKm, todayISO } from '../../lib/format';
 import {
   ConfirmDialog,
@@ -16,6 +17,7 @@ import {
 export function MaintenanceView({
   records,
   vehicles,
+  canEdit,
   onSave,
   onDelete,
   openNewTrigger,
@@ -23,6 +25,7 @@ export function MaintenanceView({
 }: {
   records: MaintenanceRecord[];
   vehicles: Vehicle[];
+  canEdit: boolean;
   onSave: (record: MaintenanceRecord) => void;
   onDelete: (id: string) => void;
   openNewTrigger?: boolean;
@@ -70,17 +73,30 @@ export function MaintenanceView({
             </span>
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setEditing(null);
-            setFormOpen(true);
-          }}
-          className={btnPrimaryClass}
-        >
-          <Plus className="w-4 h-4" />
-          Nuovo tagliando
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <a
+            href={SCADENZIARIO_PDF_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={btnSecondaryClass}
+          >
+            <FileText className="w-4 h-4" />
+            Scadenziario PDF
+          </a>
+          {canEdit ? (
+            <button
+              type="button"
+              onClick={() => {
+                setEditing(null);
+                setFormOpen(true);
+              }}
+              className={btnPrimaryClass}
+            >
+              <Plus className="w-4 h-4" />
+              Nuovo tagliando
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-2.5">
@@ -116,11 +132,15 @@ export function MaintenanceView({
         <EmptyState
           title="Nessun tagliando registrato"
           description="Pianifica un intervento in officina oppure registra un tagliando già eseguito."
-          actionLabel="Aggiungi tagliando"
-          onAction={() => {
-            setEditing(null);
-            setFormOpen(true);
-          }}
+          actionLabel={canEdit ? 'Aggiungi tagliando' : undefined}
+          onAction={
+            canEdit
+              ? () => {
+                  setEditing(null);
+                  setFormOpen(true);
+                }
+              : undefined
+          }
         />
       ) : (
         <div className="bg-white border border-[#e4e7ec] rounded-xl overflow-hidden">
@@ -135,7 +155,7 @@ export function MaintenanceView({
                   <th className="py-3 px-4 text-right">Prossimo</th>
                   <th className="py-3 px-4 text-right">Costo</th>
                   <th className="py-3 px-4">Stato</th>
-                  <th className="py-3 px-4 text-right">Azioni</th>
+                  {canEdit ? <th className="py-3 px-4 text-right">Azioni</th> : null}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#e4e7ec] text-sm">
@@ -173,39 +193,41 @@ export function MaintenanceView({
                           tone={r.stato === 'completato' ? 'ok' : 'warn'}
                         />
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
-                          {r.stato === 'programmato' ? (
+                      {canEdit ? (
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            {r.stato === 'programmato' ? (
+                              <button
+                                type="button"
+                                onClick={() => onSave({ ...r, stato: 'completato' })}
+                                title="Segna come completato"
+                                className="p-1.5 text-[#15803d] hover:bg-[#f0fdf4] rounded-md"
+                              >
+                                <Check className="w-4 h-4" />
+                              </button>
+                            ) : null}
                             <button
                               type="button"
-                              onClick={() => onSave({ ...r, stato: 'completato' })}
-                              title="Segna come completato"
-                              className="p-1.5 text-[#15803d] hover:bg-[#f0fdf4] rounded-md"
+                              onClick={() => {
+                                setEditing(r);
+                                setFormOpen(true);
+                              }}
+                              title="Modifica tagliando"
+                              className="p-1.5 text-[#5b6472] hover:text-[#111827] hover:bg-[#f2f4f7] rounded-md"
                             >
-                              <Check className="w-4 h-4" />
+                              <Pencil className="w-4 h-4" />
                             </button>
-                          ) : null}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditing(r);
-                              setFormOpen(true);
-                            }}
-                            title="Modifica tagliando"
-                            className="p-1.5 text-[#5b6472] hover:text-[#111827] hover:bg-[#f2f4f7] rounded-md"
-                          >
-                            <Pencil className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(r)}
-                            title="Elimina tagliando"
-                            className="p-1.5 text-[#5b6472] hover:text-[#b91c1c] hover:bg-[#fef2f2] rounded-md"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(r)}
+                              title="Elimina tagliando"
+                              className="p-1.5 text-[#5b6472] hover:text-[#b91c1c] hover:bg-[#fef2f2] rounded-md"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      ) : null}
                     </tr>
                   );
                 })}

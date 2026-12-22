@@ -7,7 +7,7 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Core identity & validation primitives
+    // Core identity primitives
     function isSignedIn() {
       return request.auth != null;
     }
@@ -16,15 +16,43 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    // Admin is STRICTLY limited to the single CED account
     function isAdmin() {
-      return isVerified() && (
-        request.auth.token.email == 'ced@indaco-servizi.eu' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      return isVerified() && request.auth.token.email == 'ced@indaco-servizi.eu';
+    }
+
+    function userDocPath(email) {
+      return /databases/$(database)/documents/app_users/$(email);
+    }
+
+    function hasActiveUserDoc() {
+      return isVerified()
+        && exists(userDocPath(request.auth.token.email))
+        && get(userDocPath(request.auth.token.email)).data.attivo == true;
+    }
+
+    // Base: read-only access (includes Gestione and Admin)
+    function isBase() {
+      return isAdmin() || hasActiveUserDoc();
+    }
+
+    // Gestione: create/edit/delete across fleet sections (includes Admin)
+    function isGestione() {
+      return isAdmin() || (
+        hasActiveUserDoc() &&
+        get(userDocPath(request.auth.token.email)).data.ruolo == 'gestione'
       );
     }
 
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailKey(emailKey) {
+      return emailKey is string
+        && emailKey.size() >= 5
+        && emailKey.size() <= 160
+        && emailKey.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
     }
 
     function incoming() {
@@ -73,12 +101,21 @@ service cloud.firestore {
     }
 
     // Entity validation blueprints
-    function isValidAdmin(data) {
-      return data.keys().hasAll(['email', 'createdAt'])
-        && data.keys().hasOnly(['email', 'displayName', 'createdAt'])
-        && isNonEmptyString(data.email, 160)
-        && isOptionalString(data, 'displayName', 120)
-        && data.createdAt is timestamp;
+    function isValidAppUser(data, emailKey) {
+      return data.keys().hasAll(['email', 'nome', 'ruolo', 'attivo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'nome', 'reparto', 'ruolo', 'attivo', 'note', 'createdAt', 'updatedAt'])
+        && data.email == emailKey
+        && isValidEmailKey(data.email)
+        && isNonEmptyString(data.nome, 120)
+        && isOptionalString(data, 'reparto', 80)
+        && (
+          (emailKey == 'ced@indaco-servizi.eu' && data.ruolo == 'admin' && data.attivo == true) ||
+          (emailKey != 'ced@indaco-servizi.eu' && data.ruolo in ['base', 'gestione'])
+        )
+        && data.attivo is bool
+        && isOptionalString(data, 'note', 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     function isValidVehicle(data) {
@@ -87,10 +124,12 @@ service cloud.firestore {
           'posti', 'kmAttuali', 'costoKmAci', 'stato', 'sede', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'targa', 'marca', 'modello', 'allestimento', 'anno', 'alimentazione',
-          'categoria', 'cilindrata', 'potenzaCv', 'posti', 'kmAttuali', 'costoKmAci',
-          'aciInfo', 'stato', 'sede', 'immagineUrl', 'note',
-          'dismissioneData', 'dismissioneMotivo', 'createdAt', 'updatedAt'
+          'id', 'targa', 'marca', 'modello', 'allestimento', 'anno',
+          'dataImmatricolazione', 'numeroTelaio', 'motorizzazione', 'potenzaKw',
+          'pneumaticiOmologati', 'scadenzaLocazione', 'schedaPdfUrl',
+          'alimentazione', 'categoria', 'cilindrata', 'potenzaCv', 'posti',
+          'kmAttuali', 'costoKmAci', 'aciInfo', 'stato', 'sede', 'immagineUrl',
+          'note', 'dismissioneData', 'dismissioneMotivo', 'createdAt', 'updatedAt'
         ])
         && isOptionalString(data, 'id', 128)
         && isNonEmptyString(data.targa, 20)
@@ -98,6 +137,13 @@ service cloud.firestore {
         && isNonEmptyString(data.modello, 80)
         && isOptionalString(data, 'allestimento', 120)
         && data.anno is int && data.anno >= 1980 && data.anno <= 2100
+        && isOptionalString(data, 'dataImmatricolazione', 32)
+        && isOptionalString(data, 'numeroTelaio', 120)
+        && isOptionalString(data, 'motorizzazione', 120)
+        && isOptionalInt(data, 'potenzaKw', 0, 2000)
+        && isOptionalString(data, 'pneumaticiOmologati', 240)
+        && isOptionalString(data, 'scadenzaLocazione', 32)
+        && isOptionalString(data, 'schedaPdfUrl', 500)
         && data.alimentazione in ['Benzina', 'Diesel', 'Ibrida', 'Plug-in Hybrid', 'Elettrica', 'GPL', 'Metano']
         && data.categoria in ['City Car', 'Berlina', 'Station Wagon', 'SUV', 'Furgone']
         && isOptionalInt(data, 'cilindrata', 0, 10000)
@@ -254,7 +300,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'vehicleId', 'driverId', 'bookingId', 'data',
-          'tipo', 'gravita', 'luogo', 'descrizione', 'fotoIds',
+          'tipo', 'categoriaProblema', 'gravita', 'luogo', 'descrizione', 'fotoIds',
           'costoRiparazione', 'constatazioneAmichevole', 'stato', 'noteUfficio',
           'createdAt', 'updatedAt'
         ])
@@ -264,6 +310,7 @@ service cloud.firestore {
         && (!('bookingId' in data) || isValidId(data.bookingId))
         && isNonEmptyString(data.data, 32)
         && data.tipo in ['incidente', 'danno', 'guasto', 'segnalazione']
+        && (!('categoriaProblema' in data) || data.categoriaProblema in ['Meccanico', 'Elettrico', 'Carrozzeria', 'Pneumatici', 'Altro'])
         && data.gravita in ['bassa', 'media', 'alta']
         && isNonEmptyString(data.luogo, 200)
         && isNonEmptyString(data.descrizione, 1500)
@@ -276,192 +323,160 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    // Collection: admins
-    match /admins/{adminId} {
-      allow get: if isVerified() && isValidId(adminId) && (adminId == request.auth.uid || isAdmin());
-      allow list: if isAdmin();
-      allow create: if isAdmin() && isValidId(adminId) && isValidAdmin(incoming()) && incoming().createdAt == request.time;
-      allow update: if isAdmin() && isValidId(adminId) && isValidAdmin(incoming()) && incoming().createdAt == existing().createdAt;
-      allow delete: if isAdmin() && isValidId(adminId);
+    // Collection: app_users (RBAC access registry — Admin strictly limited to ced@indaco-servizi.eu)
+    match /app_users/{emailKey} {
+      allow get: if isVerified() && isValidEmailKey(emailKey) && (
+        emailKey == request.auth.token.email || isAdmin() || isGestione()
+      );
+      allow list: if isAdmin() || isGestione();
+      allow create: if isAdmin()
+        && isValidEmailKey(emailKey)
+        && isValidAppUser(incoming(), emailKey)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidEmailKey(emailKey)
+        && isValidAppUser(incoming(), emailKey)
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin()
+        && isValidEmailKey(emailKey)
+        && emailKey != 'ced@indaco-servizi.eu';
     }
 
-    // Collection: vehicles
+    // Collection: vehicles (Base = read, Gestione/Admin = write)
     match /vehicles/{vehicleId} {
-      allow get: if isVerified() && isValidId(vehicleId) && (isAdmin() || existing().stato != 'dismesso');
-      allow list: if isVerified() && (isAdmin() || existing().stato in ['disponibile', 'prenotato', 'in_uso', 'manutenzione']);
-      allow create: if isAdmin()
+      allow get: if isBase() && isValidId(vehicleId);
+      allow list: if isBase();
+      allow create: if isGestione()
         && isValidId(vehicleId)
         && isValidVehicle(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified()
+      allow update: if isGestione()
         && isValidId(vehicleId)
         && isValidVehicle(incoming())
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          isAdmin() ||
-          (
-            existing().stato != 'dismesso'
-            && incoming().stato in ['disponibile', 'prenotato', 'in_uso', 'manutenzione']
-            && incoming().kmAttuali >= existing().kmAttuali
-            && incoming().diff(existing()).affectedKeys().hasOnly(['stato', 'kmAttuali', 'updatedAt'])
-          )
-        );
-      allow delete: if isAdmin() && isValidId(vehicleId);
+        && incoming().updatedAt == request.time;
+      allow delete: if isGestione() && isValidId(vehicleId);
     }
 
-    // Collection: drivers (PII strictly isolated)
+    // Collection: drivers (PII: Admin & Gestione can read/write; Base read-only)
     match /drivers/{driverId} {
-      allow get: if isVerified() && isValidId(driverId) && (isAdmin() || existing().ownerId == request.auth.uid);
-      allow list: if isVerified() && (isAdmin() || existing().ownerId == request.auth.uid);
-      allow create: if isVerified()
+      allow get: if isBase() && isValidId(driverId);
+      allow list: if isBase();
+      allow create: if isGestione()
         && isValidId(driverId)
         && isValidDriver(incoming())
-        && (isAdmin() || incoming().ownerId == request.auth.uid)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerified()
+      allow update: if isGestione()
         && isValidId(driverId)
         && isValidDriver(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          isAdmin() ||
-          (
-            existing().ownerId == request.auth.uid
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'nome', 'cognome', 'numeroPatente', 'categoriaPatente',
-              'scadenzaPatente', 'cellulare', 'email', 'reparto', 'note', 'updatedAt'
-            ])
-          )
-        );
-      allow delete: if isAdmin() && isValidId(driverId);
+        && incoming().updatedAt == request.time;
+      allow delete: if isGestione() && isValidId(driverId);
     }
 
-    // Collection: bookings
+    // Collection: bookings (Base = read, Gestione/Admin = write)
     match /bookings/{bookingId} {
-      allow get: if isVerified() && isValidId(bookingId) && (isAdmin() || existing().ownerId == request.auth.uid);
-      allow list: if isVerified() && (isAdmin() || existing().ownerId == request.auth.uid);
-      allow create: if isVerified()
+      allow get: if isBase() && isValidId(bookingId);
+      allow list: if isBase();
+      allow create: if isGestione()
         && isValidId(bookingId)
         && isValidBooking(incoming())
-        && incoming().ownerId == request.auth.uid
-        && incoming().stato == 'prenotata'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/vehicles/$(incoming().vehicleId))
+        && existsAfter(/databases/$(database)/documents/vehicles/$(incoming().vehicleId))
         && existsAfter(/databases/$(database)/documents/drivers/$(incoming().driverId));
-      allow update: if isVerified()
+      allow update: if isGestione()
         && isValidId(bookingId)
         && isValidBooking(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().vehicleId == existing().vehicleId
         && incoming().driverId == existing().driverId
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          isAdmin() ||
-          (
-            existing().ownerId == request.auth.uid
-            && existing().stato == 'prenotata'
-            && (
-              (incoming().stato == 'in_corso' && incoming().diff(existing()).affectedKeys().hasOnly([
-                'stato', 'dataRitiroEffettiva', 'kmRitiro', 'carburanteRitiro', 'noteRitiro', 'fotoRitiroIds', 'updatedAt'
-              ])) ||
-              (incoming().stato == 'annullata' && incoming().diff(existing()).affectedKeys().hasOnly([
-                'stato', 'updatedAt'
-              ]))
-            )
-          ) ||
-          (
-            existing().ownerId == request.auth.uid
-            && existing().stato == 'in_corso'
-            && incoming().stato == 'completata'
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'stato', 'dataConsegnaEffettiva', 'kmConsegna', 'carburanteConsegna', 'noteConsegna', 'fotoConsegnaIds', 'segnalazioneTesto', 'updatedAt'
-            ])
-          )
-        );
-      allow delete: if isAdmin() && isValidId(bookingId);
+        && incoming().updatedAt == request.time;
+      allow delete: if isGestione() && isValidId(bookingId);
     }
 
-    // Office-only collections: maintenance, inspections, insurances
+    // Collection: maintenance (Tagliandi)
     match /maintenance/{recordId} {
-      allow get: if isAdmin() && isValidId(recordId);
-      allow list: if isAdmin();
-      allow create: if isAdmin()
+      allow get: if isBase() && isValidId(recordId);
+      allow list: if isBase();
+      allow create: if isGestione()
         && isValidId(recordId)
         && isValidMaintenance(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/vehicles/$(incoming().vehicleId));
-      allow update: if isAdmin()
+        && existsAfter(/databases/$(database)/documents/vehicles/$(incoming().vehicleId));
+      allow update: if isGestione()
         && isValidId(recordId)
         && isValidMaintenance(incoming())
         && incoming().vehicleId == existing().vehicleId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isAdmin() && isValidId(recordId);
+      allow delete: if isGestione() && isValidId(recordId);
     }
 
+    // Collection: inspections (Revisioni)
     match /inspections/{recordId} {
-      allow get: if isAdmin() && isValidId(recordId);
-      allow list: if isAdmin();
-      allow create: if isAdmin()
+      allow get: if isBase() && isValidId(recordId);
+      allow list: if isBase();
+      allow create: if isGestione()
         && isValidId(recordId)
         && isValidInspection(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/vehicles/$(incoming().vehicleId));
-      allow update: if isAdmin()
+        && existsAfter(/databases/$(database)/documents/vehicles/$(incoming().vehicleId));
+      allow update: if isGestione()
         && isValidId(recordId)
         && isValidInspection(incoming())
         && incoming().vehicleId == existing().vehicleId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isAdmin() && isValidId(recordId);
+      allow delete: if isGestione() && isValidId(recordId);
     }
 
+    // Collection: insurances (Assicurazioni)
     match /insurances/{recordId} {
-      allow get: if isAdmin() && isValidId(recordId);
-      allow list: if isAdmin();
-      allow create: if isAdmin()
+      allow get: if isBase() && isValidId(recordId);
+      allow list: if isBase();
+      allow create: if isGestione()
         && isValidId(recordId)
         && isValidInsurance(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/vehicles/$(incoming().vehicleId));
-      allow update: if isAdmin()
+        && existsAfter(/databases/$(database)/documents/vehicles/$(incoming().vehicleId));
+      allow update: if isGestione()
         && isValidId(recordId)
         && isValidInsurance(incoming())
         && incoming().vehicleId == existing().vehicleId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isAdmin() && isValidId(recordId);
+      allow delete: if isGestione() && isValidId(recordId);
     }
 
-    // Collection: incidents & reports
+    // Collection: incidents (Incidenti & Segnalazioni)
     match /incidents/{recordId} {
-      allow get: if isVerified() && isValidId(recordId) && (isAdmin() || existing().ownerId == request.auth.uid);
-      allow list: if isVerified() && (isAdmin() || existing().ownerId == request.auth.uid);
-      allow create: if isVerified()
+      allow get: if isBase() && isValidId(recordId);
+      allow list: if isBase();
+      allow create: if isGestione()
         && isValidId(recordId)
         && isValidIncident(incoming())
-        && incoming().ownerId == request.auth.uid
-        && incoming().stato == 'aperta'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/vehicles/$(incoming().vehicleId));
-      allow update: if isAdmin()
+        && existsAfter(/databases/$(database)/documents/vehicles/$(incoming().vehicleId));
+      allow update: if isGestione()
         && isValidId(recordId)
         && isValidIncident(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().vehicleId == existing().vehicleId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isAdmin() && isValidId(recordId);
+      allow delete: if isGestione() && isValidId(recordId);
     }
   }
 }

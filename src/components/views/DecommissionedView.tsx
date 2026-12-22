@@ -6,10 +6,12 @@ import { ConfirmDialog, EmptyState, VehicleThumb } from '../ui';
 
 export function DecommissionedView({
   vehicles,
+  canEdit,
   onRestore,
   onDeletePermanent,
 }: {
   vehicles: Vehicle[];
+  canEdit: boolean;
   onRestore: (vehicleId: string) => void;
   onDeletePermanent: (vehicleId: string) => void;
 }) {
@@ -49,7 +51,7 @@ export function DecommissionedView({
                   <th className="py-3 px-4">Motivo</th>
                   <th className="py-3 px-4 text-right">Km finali</th>
                   <th className="py-3 px-4 text-right">Ultimo ACI</th>
-                  <th className="py-3 px-4 text-right">Azioni</th>
+                  {canEdit ? <th className="py-3 px-4 text-right">Azioni</th> : null}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#e4e7ec] text-sm">
@@ -88,27 +90,29 @@ export function DecommissionedView({
                     <td className="py-3 px-4 text-right font-mono tabular-nums text-[#5b6472] whitespace-nowrap">
                       {formatAciRate(v.costoKmAci)}
                     </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => onRestore(v.id)}
-                          title="Ripristina in flotta attiva"
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#1d4ed8] hover:bg-[#eff4ff] rounded-md"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          Ripristina
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget(v)}
-                          title="Elimina definitivamente"
-                          className="p-1.5 text-[#5b6472] hover:text-[#b91c1c] hover:bg-[#fef2f2] rounded-md"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </td>
+                    {canEdit ? (
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onRestore(v.id)}
+                            title="Ripristina in flotta attiva"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#1d4ed8] hover:bg-[#eff4ff] rounded-md"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            Ripristina
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(v)}
+                            title="Elimina definitivamente"
+                            className="p-1.5 text-[#5b6472] hover:text-[#b91c1c] hover:bg-[#fef2f2] rounded-md"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    ) : null}
                   </tr>
                 ))}
               </tbody>

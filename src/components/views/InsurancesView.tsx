@@ -23,6 +23,7 @@ const POLICY_TYPES: InsuranceType[] = [
 export function InsurancesView({
   records,
   vehicles,
+  canEdit,
   onSave,
   onDelete,
   openNewTrigger,
@@ -30,6 +31,7 @@ export function InsurancesView({
 }: {
   records: InsuranceRecord[];
   vehicles: Vehicle[];
+  canEdit: boolean;
   onSave: (record: InsuranceRecord) => void;
   onDelete: (id: string) => void;
   openNewTrigger?: boolean;
@@ -71,28 +73,34 @@ export function InsurancesView({
             </span>
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setEditing(null);
-            setFormOpen(true);
-          }}
-          className={btnPrimaryClass}
-        >
-          <Plus className="w-4 h-4" />
-          Nuova polizza
-        </button>
+        {canEdit ? (
+          <button
+            type="button"
+            onClick={() => {
+              setEditing(null);
+              setFormOpen(true);
+            }}
+            className={btnPrimaryClass}
+          >
+            <Plus className="w-4 h-4" />
+            Nuova polizza
+          </button>
+        ) : null}
       </div>
 
       {sorted.length === 0 ? (
         <EmptyState
           title="Nessuna polizza registrata"
           description="Inserisci compagnie, numeri di polizza e scadenze RCA / Kasko per tutta la flotta."
-          actionLabel="Aggiungi polizza"
-          onAction={() => {
-            setEditing(null);
-            setFormOpen(true);
-          }}
+          actionLabel={canEdit ? 'Aggiungi polizza' : undefined}
+          onAction={
+            canEdit
+              ? () => {
+                  setEditing(null);
+                  setFormOpen(true);
+                }
+              : undefined
+          }
         />
       ) : (
         <div className="bg-white border border-[#e4e7ec] rounded-xl overflow-hidden">
@@ -107,7 +115,7 @@ export function InsurancesView({
                   <th className="py-3 px-4">Stato</th>
                   <th className="py-3 px-4">Frazionamento</th>
                   <th className="py-3 px-4 text-right">Premio annuo</th>
-                  <th className="py-3 px-4 text-right">Azioni</th>
+                  {canEdit ? <th className="py-3 px-4 text-right">Azioni</th> : null}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#e4e7ec] text-sm">
@@ -138,29 +146,31 @@ export function InsurancesView({
                       <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-[#111827] whitespace-nowrap">
                         {formatEuro(r.premioAnnuo)}
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditing(r);
-                              setFormOpen(true);
-                            }}
-                            title="Modifica polizza"
-                            className="p-1.5 text-[#5b6472] hover:text-[#111827] hover:bg-[#f2f4f7] rounded-md"
-                          >
-                            <Pencil className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(r)}
-                            title="Elimina polizza"
-                            className="p-1.5 text-[#5b6472] hover:text-[#b91c1c] hover:bg-[#fef2f2] rounded-md"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
+                      {canEdit ? (
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditing(r);
+                                setFormOpen(true);
+                              }}
+                              title="Modifica polizza"
+                              className="p-1.5 text-[#5b6472] hover:text-[#111827] hover:bg-[#f2f4f7] rounded-md"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(r)}
+                              title="Elimina polizza"
+                              className="p-1.5 text-[#5b6472] hover:text-[#b91c1c] hover:bg-[#fef2f2] rounded-md"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      ) : null}
                     </tr>
                   );
                 })}
