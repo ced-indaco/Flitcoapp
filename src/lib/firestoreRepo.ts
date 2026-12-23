@@ -319,6 +319,7 @@ function serializeInsurance(r: InsuranceRecord, isCreate: boolean): Record<strin
     premioAnnuo: Math.max(0, Math.min(100000, Number(r.premioAnnuo) || 0)),
     massimale: clip(r.massimale, 60) || '10.000.000 €',
     frazionamento: r.frazionamento,
+    vetrofaniaFotoId: r.vetrofaniaFotoId ? sanitizeId(r.vetrofaniaFotoId) : undefined,
     note: clip(r.note, 600),
     ...(isCreate ? { createdAt: serverTimestamp() } : {}),
     updatedAt: serverTimestamp(),

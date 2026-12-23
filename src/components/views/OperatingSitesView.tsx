@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Building2, MapPin, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { Building2, ChevronRight, MapPin, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { OperatingSite, Vehicle } from '../../types/fleet';
 import { createId, todayISO } from '../../lib/format';
 import {
@@ -28,12 +28,14 @@ export function OperatingSitesView({
   canEdit,
   onSaveSite,
   onDeleteSite,
+  onSelectSite,
 }: {
   sites: OperatingSite[];
   vehicles: Vehicle[];
   canEdit: boolean;
   onSaveSite: (site: OperatingSite, isCreate: boolean) => void;
   onDeleteSite: (id: string) => void;
+  onSelectSite?: (site: OperatingSite) => void;
 }) {
   const [search, setSearch] = useState('');
   const [showInactive, setShowInactive] = useState(true);
@@ -182,12 +184,23 @@ export function OperatingSitesView({
                 {filtered.map((s) => {
                   const vehCount = vehicleCountBySite.get(s.id) || 0;
                   return (
-                    <tr key={s.id} className="hover:bg-[#fafbfc]">
+                    <tr
+                      key={s.id}
+                      onClick={() => onSelectSite?.(s)}
+                      className={`hover:bg-[#f4f7fc] transition-colors ${
+                        onSelectSite ? 'cursor-pointer group' : ''
+                      }`}
+                    >
                       <td className="py-3 px-4">
                         <div className="flex items-start gap-2.5">
                           <Building2 className="w-4 h-4 text-[#0b63e5] shrink-0 mt-0.5" />
                           <div className="min-w-0">
-                            <p className="font-semibold text-[#0c1e35]">{s.nome}</p>
+                            <p className="font-semibold text-[#0c1e35] group-hover:text-[#0b63e5] transition-colors inline-flex items-center gap-1">
+                              {s.nome}
+                              {onSelectSite ? (
+                                <ChevronRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity text-[#0b63e5]" />
+                              ) : null}
+                            </p>
                             {s.note ? (
                               <p className="text-xs text-[#667085] truncate max-w-[240px]">
                                 {s.note}
@@ -206,8 +219,13 @@ export function OperatingSitesView({
                         </span>
                       </td>
                       <td className="py-3 px-4 text-xs text-[#344054]">{s.referente || '—'}</td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-[#0c1e35]">
-                        {vehCount}
+                      <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold">
+                        <span
+                          title={onSelectSite ? `Vedi i veicoli di ${s.nome}` : undefined}
+                          className={onSelectSite ? 'text-[#0b63e5] group-hover:underline' : 'text-[#0c1e35]'}
+                        >
+                          {vehCount}
+                        </span>
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
                         <StatusText
@@ -215,7 +233,10 @@ export function OperatingSitesView({
                           tone={s.attiva ? 'ok' : 'neutral'}
                         />
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                      <td
+                        className="py-3 px-4 text-right whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         {canEdit ? (
                           <div className="inline-flex items-center gap-1">
                             <button

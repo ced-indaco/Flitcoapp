@@ -83,8 +83,14 @@ export function MaintenanceView({
           return kind === typeFilter;
         })
         .filter((r) => (vehicleFilter === 'tutti' ? true : r.vehicleId === vehicleFilter))
-        .sort((a, b) => b.data.localeCompare(a.data)),
-    [records, statusFilter, typeFilter, vehicleFilter],
+        .sort((a, b) => {
+          const cmp = (a.data || '9999-12-31').localeCompare(b.data || '9999-12-31');
+          if (cmp !== 0) return cmp;
+          const plateA = vehicleMap.get(a.vehicleId)?.targa || '';
+          const plateB = vehicleMap.get(b.vehicleId)?.targa || '';
+          return plateA.localeCompare(plateB);
+        }),
+    [records, statusFilter, typeFilter, vehicleFilter, vehicleMap],
   );
 
   const kpis = useMemo(() => {
@@ -244,7 +250,12 @@ export function MaintenanceView({
             <table className="w-full text-left border-collapse min-w-[960px]">
               <thead>
                 <tr className="border-b border-[#e4e7ec] bg-[#fafbfc] text-xs font-semibold text-[#5b6472]">
-                  <th className="py-3 px-4">Data</th>
+                  <th
+                    className="py-3 px-4"
+                    title="Ordinato dalla data più imminente alla più lontana"
+                  >
+                    Data ↑
+                  </th>
                   <th className="py-3 px-4">Veicolo e stato mezzo</th>
                   <th className="py-3 px-4">Tipo</th>
                   <th className="py-3 px-4">Intervento e officina</th>

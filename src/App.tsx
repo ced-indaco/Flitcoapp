@@ -177,6 +177,7 @@ export default function App() {
   const [activeSection, setActiveSection] = useState<AppSection>('panoramica');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [preselectedVehicleId, setPreselectedVehicleId] = useState<string | null>(null);
+  const [siteFilterForVehicles, setSiteFilterForVehicles] = useState<{ id: string; nome: string } | null>(null);
   const [newBookingTrigger, setNewBookingTrigger] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [ocrModalOpen, setOcrModalOpen] = useState(false);
@@ -1782,6 +1783,8 @@ export default function App() {
                   onQuickBook={openQuickBookingForVehicle}
                   onOpenRules={openRulesAssistant}
                   onUnlockVehicle={handleUnlockVehicle}
+                  initialSiteFilter={siteFilterForVehicles}
+                  onConsumeSiteFilter={() => setSiteFilterForVehicles(null)}
                 />
               ) : null}
 
@@ -1792,6 +1795,10 @@ export default function App() {
                   canEdit={canEdit}
                   onSaveSite={handleSaveOperatingSite}
                   onDeleteSite={handleDeleteOperatingSite}
+                  onSelectSite={(site) => {
+                    setSiteFilterForVehicles({ id: site.id, nome: site.nome });
+                    setActiveSection('veicoli');
+                  }}
                 />
               ) : null}
 

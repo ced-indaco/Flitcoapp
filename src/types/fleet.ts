@@ -234,6 +234,7 @@ export interface InsuranceRecord {
   premioAnnuo: number;
   massimale: string;
   frazionamento: 'Annuale' | 'Semestrale' | 'Trimestrale';
+  vetrofaniaFotoId?: string;
   note?: string;
 }
 

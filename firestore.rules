@@ -347,7 +347,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'vehicleId', 'compagnia', 'numeroPolizza', 'tipologia',
           'dataInizio', 'dataScadenza', 'premioAnnuo', 'massimale',
-          'frazionamento', 'note', 'createdAt', 'updatedAt'
+          'frazionamento', 'vetrofaniaFotoId', 'note', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.vehicleId)
         && isNonEmptyString(data.compagnia, 120)
@@ -358,6 +358,7 @@ service cloud.firestore {
         && data.premioAnnuo is number && data.premioAnnuo >= 0 && data.premioAnnuo <= 100000
         && isNonEmptyString(data.massimale, 60)
         && data.frazionamento in ['Annuale', 'Semestrale', 'Trimestrale']
+        && (!('vetrofaniaFotoId' in data) || isValidId(data.vetrofaniaFotoId))
         && isOptionalString(data, 'note', 600)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;

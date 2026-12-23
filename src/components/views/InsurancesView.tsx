@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
-import { InsuranceRecord, InsuranceType, Vehicle } from '../../types/fleet';
+import React, { useMemo, useRef, useState } from 'react';
+import { Camera, Image as ImageIcon, Loader2, Pencil, Plus, ScanLine, Sparkles, Trash2 } from 'lucide-react';
+import { InsuranceRecord, InsuranceType, PhotoRecord, Vehicle } from '../../types/fleet';
 import { createId, formatDate, formatEuro, getExpiryTone, todayISO } from '../../lib/format';
+import { compressImageFile, getPhotosByIds, savePhoto } from '../../lib/photoStore';
 import {
   ConfirmDialog,
   EmptyState,
@@ -12,6 +13,19 @@ import {
   btnSecondaryClass,
   inputClass,
 } from '../ui';
+
+interface ExtractedInsurancePayload {
+  targa: string | null;
+  compagnia: string | null;
+  numeroPolizza: string | null;
+  tipologia: InsuranceType | null;
+  dataInizio: string | null;
+  dataScadenza: string | null;
+  premioAnnuo: number | null;
+  massimale: string | null;
+  frazionamento: 'Annuale' | 'Semestrale' | 'Trimestrale' | null;
+  note: string | null;
+}
 
 const POLICY_TYPES: InsuranceType[] = [
   'RCA',
@@ -40,6 +54,8 @@ export function InsurancesView({
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<InsuranceRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<InsuranceRecord | null>(null);
+  const [previewPhoto, setPreviewPhoto] = useState<PhotoRecord | null>(null);
+  const [highlightScan, setHighlightScan] = useState(false);
 
   React.useEffect(() => {
     if (openNewTrigger) {
@@ -74,17 +90,32 @@ export function InsurancesView({
           </p>
         </div>
         {canEdit ? (
-          <button
-            type="button"
-            onClick={() => {
-              setEditing(null);
-              setFormOpen(true);
-            }}
-            className={btnPrimaryClass}
-          >
-            <Plus className="w-4 h-4" />
-            Nuova polizza
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setEditing(null);
+                setHighlightScan(true);
+                setFormOpen(true);
+              }}
+              className={btnSecondaryClass}
+            >
+              <ScanLine className="w-4 h-4 text-[#0b63e5]" />
+              Scansiona vetrofania
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEditing(null);
+                setHighlightScan(false);
+                setFormOpen(true);
+              }}
+              className={btnPrimaryClass}
+            >
+              <Plus className="w-4 h-4" />
+              Nuova polizza
+            </button>
+          </div>
         ) : null}
       </div>
 
@@ -149,10 +180,24 @@ export function InsurancesView({
                       {canEdit ? (
                         <td className="py-3 px-4 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1">
+                            {r.vetrofaniaFotoId ? (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const [photo] = await getPhotosByIds([r.vetrofaniaFotoId!]);
+                                  if (photo) setPreviewPhoto(photo);
+                                }}
+                                title="Apri foto vetrofania"
+                                className="p-1.5 text-[#0b63e5] hover:bg-[#eff4ff] rounded-md"
+                              >
+                                <ImageIcon className="w-4 h-4" />
+                              </button>
+                            ) : null}
                             <button
                               type="button"
                               onClick={() => {
                                 setEditing(r);
+                                setHighlightScan(false);
                                 setFormOpen(true);
                               }}
                               title="Modifica polizza"
@@ -184,16 +229,37 @@ export function InsurancesView({
         open={formOpen}
         initial={editing}
         vehicles={vehicles}
+        highlightScan={highlightScan}
         onClose={() => {
           setFormOpen(false);
           setEditing(null);
+          setHighlightScan(false);
         }}
         onSave={(rec) => {
           onSave(rec);
           setFormOpen(false);
           setEditing(null);
+          setHighlightScan(false);
         }}
       />
+
+      <Modal
+        open={Boolean(previewPhoto)}
+        onClose={() => setPreviewPhoto(null)}
+        title="Foto vetrofania / certificato"
+        subtitle={previewPhoto?.fileName}
+        size="xl"
+      >
+        {previewPhoto ? (
+          <div className="flex justify-center bg-[#f6f7f9] rounded-lg overflow-hidden">
+            <img
+              src={previewPhoto.dataUrl}
+              alt={previewPhoto.fileName}
+              className="max-h-[70vh] w-auto object-contain"
+            />
+          </div>
+        ) : null}
+      </Modal>
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}
@@ -217,12 +283,14 @@ function InsuranceModal({
   open,
   initial,
   vehicles,
+  highlightScan = false,
   onClose,
   onSave,
 }: {
   open: boolean;
   initial: InsuranceRecord | null;
   vehicles: Vehicle[];
+  highlightScan?: boolean;
   onClose: () => void;
   onSave: (record: InsuranceRecord) => void;
 }) {
@@ -235,10 +303,20 @@ function InsuranceModal({
   const [premioAnnuo, setPremioAnnuo] = useState('');
   const [massimale, setMassimale] = useState('10.000.000 €');
   const [frazionamento, setFrazionamento] = useState<'Annuale' | 'Semestrale' | 'Trimestrale'>('Annuale');
+  const [vetrofaniaFotoId, setVetrofaniaFotoId] = useState<string | undefined>(undefined);
+  const [vetrofaniaPreview, setVetrofaniaPreview] = useState('');
+  const [scanning, setScanning] = useState(false);
+  const [scanError, setScanError] = useState('');
+  const [scanSuccess, setScanSuccess] = useState('');
   const [note, setNote] = useState('');
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
     if (!open) return;
+    setScanError('');
+    setScanSuccess('');
+    setScanning(false);
+    setVetrofaniaPreview('');
     if (initial) {
       setVehicleId(initial.vehicleId);
       setCompagnia(initial.compagnia);
@@ -249,7 +327,13 @@ function InsuranceModal({
       setPremioAnnuo(String(initial.premioAnnuo));
       setMassimale(initial.massimale);
       setFrazionamento(initial.frazionamento);
+      setVetrofaniaFotoId(initial.vetrofaniaFotoId);
       setNote(initial.note || '');
+      if (initial.vetrofaniaFotoId) {
+        getPhotosByIds([initial.vetrofaniaFotoId]).then(([photo]) => {
+          if (photo) setVetrofaniaPreview(photo.dataUrl);
+        });
+      }
     } else {
       const firstVeh = vehicles.find((v) => v.stato !== 'dismesso') || vehicles[0];
       const next = new Date();
@@ -263,22 +347,128 @@ function InsuranceModal({
       setPremioAnnuo('');
       setMassimale('10.000.000 €');
       setFrazionamento('Annuale');
+      setVetrofaniaFotoId(undefined);
       setNote('');
     }
   }, [open, initial, vehicles]);
+
+  const handleScanVetrofania = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setScanError('Seleziona un file immagine valido (JPG, PNG o WebP).');
+      return;
+    }
+
+    setScanError('');
+    setScanSuccess('');
+    setScanning(true);
+    try {
+      const dataUrl = await compressImageFile(file, 1400, 0.82);
+      const fotoId = createId('vetro');
+      await savePhoto({
+        id: fotoId,
+        dataUrl,
+        fileName: file.name,
+        caption: 'Vetrofania / certificato assicurazione',
+        createdAt: new Date().toISOString(),
+      });
+      setVetrofaniaFotoId(fotoId);
+      setVetrofaniaPreview(dataUrl);
+
+      const resp = await fetch('/api/ocr-insurance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageBase64: dataUrl,
+          mimeType: 'image/jpeg',
+        }),
+      });
+      const extracted = (await resp.json()) as ExtractedInsurancePayload & { error?: string };
+      if (!resp.ok) {
+        throw new Error(extracted.error || 'Lettura vetrofania non riuscita.');
+      }
+
+      const applied: string[] = [];
+      if (extracted.targa) {
+        const normPlate = extracted.targa.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+        const match = vehicles.find(
+          (v) => v.targa.replace(/[^A-Z0-9]/gi, '').toUpperCase() === normPlate,
+        );
+        if (match) {
+          setVehicleId(match.id);
+          applied.push(`targa ${match.targa}`);
+        } else {
+          applied.push(`targa ${normPlate} (verifica abbinamento)`);
+        }
+      }
+      if (extracted.compagnia) {
+        setCompagnia(extracted.compagnia);
+        applied.push('compagnia');
+      }
+      if (extracted.numeroPolizza) {
+        setNumeroPolizza(extracted.numeroPolizza.toUpperCase());
+        applied.push('numero polizza');
+      }
+      if (extracted.tipologia) {
+        setTipologia(extracted.tipologia);
+        applied.push('copertura');
+      }
+      if (extracted.dataInizio) {
+        setDataInizio(extracted.dataInizio);
+        applied.push('decorrenza');
+      }
+      if (extracted.dataScadenza) {
+        setDataScadenza(extracted.dataScadenza);
+        applied.push('scadenza');
+      }
+      if (extracted.premioAnnuo !== null) {
+        setPremioAnnuo(String(extracted.premioAnnuo));
+        applied.push('premio');
+      }
+      if (extracted.massimale) {
+        setMassimale(extracted.massimale);
+        applied.push('massimale');
+      }
+      if (extracted.frazionamento) {
+        setFrazionamento(extracted.frazionamento);
+        applied.push('frazionamento');
+      }
+      if (extracted.note) {
+        setNote((prev) => (prev ? `${prev} · ${extracted.note}` : extracted.note || ''));
+        applied.push('note');
+      }
+
+      setScanSuccess(
+        applied.length > 0
+          ? `Dati estratti dalla vetrofania: ${applied.join(', ')}. Verifica i campi prima di salvare.`
+          : 'Foto salvata, ma nessun dato testuale è risultato chiaramente leggibile. Compila i campi manualmente.',
+      );
+    } catch (err) {
+      setScanError(
+        err instanceof Error
+          ? `${err.message} Puoi comunque compilare i campi manualmente.`
+          : 'Errore durante la lettura della vetrofania.',
+      );
+    } finally {
+      setScanning(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
 
   return (
     <Modal
       open={open}
       onClose={onClose}
       title={initial ? 'Modifica polizza' : 'Nuova polizza assicurativa'}
+      subtitle="Puoi scattare o caricare una foto della vetrofania per precompilare automaticamente i dati."
       size="lg"
       footer={
         <>
           <button type="button" onClick={onClose} className={btnSecondaryClass}>
             Annulla
           </button>
-          <button type="submit" form="ins-form" className={btnPrimaryClass}>
+          <button type="submit" form="ins-form" disabled={scanning} className={btnPrimaryClass}>
             Salva polizza
           </button>
         </>
@@ -300,11 +490,86 @@ function InsuranceModal({
             premioAnnuo: Number(premioAnnuo.replace(',', '.')) || 0,
             massimale: massimale.trim() || '10.000.000 €',
             frazionamento,
+            vetrofaniaFotoId,
             note: note.trim() || undefined,
           });
         }}
         className="space-y-4"
       >
+        <div
+          className={`p-3.5 rounded-xl border-2 border-dashed transition-colors ${
+            highlightScan
+              ? 'border-[#0b63e5] bg-[#eff4ff]/50'
+              : 'border-[#d0d5dd] bg-[#fafbfc]'
+          }`}
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/*"
+            capture="environment"
+            onChange={handleScanVetrofania}
+            className="hidden"
+          />
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3.5">
+            {vetrofaniaPreview ? (
+              <img
+                src={vetrofaniaPreview}
+                alt="Anteprima vetrofania"
+                className="w-24 h-16 rounded-lg object-cover border border-[#e4e7ec] bg-white shrink-0"
+              />
+            ) : (
+              <div className="w-12 h-12 rounded-xl bg-[#eff4ff] text-[#0b63e5] flex items-center justify-center shrink-0">
+                {scanning ? <Loader2 className="w-5 h-5 animate-spin" /> : <ScanLine className="w-5 h-5" />}
+              </div>
+            )}
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-semibold text-[#0c1e35]">
+                {scanning ? 'Lettura dati dalla vetrofania in corso...' : 'Foto vetrofania / certificato assicurativo'}
+              </p>
+              <p className="text-[11px] text-[#667085] mt-0.5">
+                Carica o scatta la foto: compila automaticamente targa, compagnia, numero polizza e date leggibili.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={scanning}
+                onClick={() => fileInputRef.current?.click()}
+                className={btnSecondaryClass}
+              >
+                <Camera className="w-3.5 h-3.5" />
+                {vetrofaniaPreview ? 'Sostituisci foto' : 'Scatta / carica'}
+              </button>
+              {vetrofaniaPreview && !scanning ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVetrofaniaFotoId(undefined);
+                    setVetrofaniaPreview('');
+                    setScanSuccess('');
+                  }}
+                  title="Rimuovi foto"
+                  className="p-2 text-[#b91c1c] hover:bg-[#fef2f2] rounded-lg"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              ) : null}
+            </div>
+          </div>
+          {scanSuccess ? (
+            <div className="mt-2.5 flex items-center gap-2 text-xs text-[#15803d] bg-[#f0fdf4] border border-[#bbf7d0] rounded-lg px-3 py-2">
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>{scanSuccess}</span>
+            </div>
+          ) : null}
+          {scanError ? (
+            <div className="mt-2.5 text-xs text-[#991b1b] bg-[#fef2f2] border border-[#fecaca] rounded-lg px-3 py-2">
+              {scanError}
+            </div>
+          ) : null}
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Field label="Veicolo" required>
             <select value={vehicleId} onChange={(e) => setVehicleId(e.target.value)} className={inputClass}>

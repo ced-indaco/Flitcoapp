@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Archive,
+  Ban,
   Camera,
   Download,
   ExternalLink,
@@ -87,6 +88,8 @@ export function VehiclesView({
   onQuickBook,
   onOpenRules,
   onUnlockVehicle,
+  initialSiteFilter,
+  onConsumeSiteFilter,
   openNewTrigger,
   onConsumeNewTrigger,
 }: {
@@ -100,12 +103,15 @@ export function VehiclesView({
   onQuickBook: (vehicleId: string) => void;
   onOpenRules?: (vehicleId: string) => void;
   onUnlockVehicle?: (vehicle: Vehicle, reason: string) => Promise<void> | void;
+  initialSiteFilter?: { id: string; nome: string } | null;
+  onConsumeSiteFilter?: () => void;
   openNewTrigger?: boolean;
   onConsumeNewTrigger?: () => void;
 }) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('tutti');
   const [fuelFilter, setFuelFilter] = useState<string>('tutte');
+  const [siteFilter, setSiteFilter] = useState<string>('tutte');
   const [viewMode, setViewMode] = useState<'tabella' | 'schede'>('tabella');
 
   const [editing, setEditing] = useState<Vehicle | null>(null);
@@ -130,9 +136,24 @@ export function VehiclesView({
     }
   }, [openNewTrigger, onConsumeNewTrigger]);
 
+  React.useEffect(() => {
+    if (initialSiteFilter) {
+      setSiteFilter(initialSiteFilter.id);
+      setStatusFilter('tutti');
+      setFuelFilter('tutte');
+      setSearch('');
+      onConsumeSiteFilter?.();
+    }
+  }, [initialSiteFilter, onConsumeSiteFilter]);
+
   const activeVehicles = useMemo(
     () => vehicles.filter((v) => v.stato !== 'dismesso'),
     [vehicles],
+  );
+
+  const selectedSiteObj = useMemo(
+    () => (siteFilter !== 'tutte' ? operatingSites.find((s) => s.id === siteFilter) : undefined),
+    [siteFilter, operatingSites],
   );
 
   const filtered = useMemo(() => {
@@ -140,6 +161,14 @@ export function VehiclesView({
     return activeVehicles.filter((v) => {
       if (statusFilter !== 'tutti' && v.stato !== statusFilter) return false;
       if (fuelFilter !== 'tutte' && v.alimentazione !== fuelFilter) return false;
+      if (siteFilter !== 'tutte') {
+        const matchesId = v.sedeId === siteFilter;
+        const matchesName =
+          Boolean(selectedSiteObj) &&
+          !v.sedeId &&
+          (v.sede || '').trim().toLowerCase() === selectedSiteObj!.nome.trim().toLowerCase();
+        if (!matchesId && !matchesName) return false;
+      }
       if (!q) return true;
       return (
         v.targa.toLowerCase().includes(q) ||
@@ -150,7 +179,7 @@ export function VehiclesView({
         v.sede.toLowerCase().includes(q)
       );
     });
-  }, [activeVehicles, search, statusFilter, fuelFilter]);
+  }, [activeVehicles, search, statusFilter, fuelFilter, siteFilter, selectedSiteObj]);
 
   const avgAciCost = useMemo(() => {
     const withRate = activeVehicles.filter((v) => v.costoKmAci > 0);
@@ -353,6 +382,26 @@ export function VehiclesView({
               </option>
             ))}
           </select>
+          {operatingSites.length > 0 ? (
+            <select
+              value={siteFilter}
+              onChange={(e) => setSiteFilter(e.target.value)}
+              aria-label="Filtra per sede operativa"
+              className={`px-3 py-2 text-sm bg-white border rounded-lg focus:outline-none focus:border-[#1d4ed8] ${
+                siteFilter !== 'tutte'
+                  ? 'border-[#0b63e5] text-[#0c1e35] font-medium'
+                  : 'border-[#d0d5dd]'
+              }`}
+            >
+              <option value="tutte">Tutte le sedi</option>
+              {operatingSites.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.nome}
+                  {!s.attiva ? ' (disattiva)' : ''}
+                </option>
+              ))}
+            </select>
+          ) : null}
         </div>
 
         <div className="inline-flex items-center p-1 bg-[#eceff3] rounded-lg self-start md:self-auto shrink-0">
@@ -417,37 +466,49 @@ export function VehiclesView({
               <tbody className="divide-y divide-[#e4e7ec] text-sm">
                 {filtered.map((v) => {
                   const st = statusMeta(v.stato);
+                  const isUnavailable = v.stato !== 'disponibile' || Boolean(v.safetyLock?.active);
                   return (
                     <tr key={v.id} className="hover:bg-[#fafbfc] transition-colors">
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-3">
-                          {canEdit ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditing(v);
-                                setFormOpen(true);
-                              }}
-                              title={v.immagineUrl ? 'Cambia foto veicolo' : 'Aggiungi foto veicolo'}
-                              aria-label={v.immagineUrl ? `Cambia foto ${v.targa}` : `Aggiungi foto ${v.targa}`}
-                              className="group relative rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1d4ed8] shrink-0"
-                            >
+                          <div className="relative shrink-0">
+                            {canEdit ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditing(v);
+                                  setFormOpen(true);
+                                }}
+                                title={v.immagineUrl ? 'Cambia foto veicolo' : 'Aggiungi foto veicolo'}
+                                aria-label={v.immagineUrl ? `Cambia foto ${v.targa}` : `Aggiungi foto ${v.targa}`}
+                                className="group relative rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1d4ed8] block"
+                              >
+                                <VehicleThumb
+                                  src={v.immagineUrl}
+                                  alt={`${v.marca} ${v.modello}`}
+                                  plate={v.targa}
+                                />
+                                <span className="absolute inset-0 rounded-md bg-[#0c1e35]/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                                  <Camera className="w-3.5 h-3.5" />
+                                </span>
+                              </button>
+                            ) : (
                               <VehicleThumb
                                 src={v.immagineUrl}
                                 alt={`${v.marca} ${v.modello}`}
                                 plate={v.targa}
                               />
-                              <span className="absolute inset-0 rounded-md bg-[#0c1e35]/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
-                                <Camera className="w-3.5 h-3.5" />
+                            )}
+                            {isUnavailable ? (
+                              <span
+                                title={`Non disponibile — ${st.label}${v.safetyLock?.active ? ' (Blocco sicurezza)' : ''}`}
+                                aria-label={`Veicolo ${v.targa} non disponibile`}
+                                className="pointer-events-none absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[#dc2626] text-white ring-2 ring-white flex items-center justify-center shadow-sm"
+                              >
+                                <Ban className="w-3 h-3" strokeWidth={2.5} />
                               </span>
-                            </button>
-                          ) : (
-                            <VehicleThumb
-                              src={v.immagineUrl}
-                              alt={`${v.marca} ${v.modello}`}
-                              plate={v.targa}
-                            />
-                          )}
+                            ) : null}
+                          </div>
                           <div className="min-w-0">
                             <p className="font-semibold text-[#111827] truncate">
                               {v.marca} {v.modello}
@@ -500,9 +561,18 @@ export function VehiclesView({
                         )}
                       </td>
                       <td className="py-3 px-4">
-                        <StatusText label={st.label} tone={st.tone} />
+                        <div className="inline-flex items-center gap-1.5">
+                          {isUnavailable ? (
+                            <Ban
+                              className="w-3.5 h-3.5 text-[#dc2626] shrink-0"
+                              strokeWidth={2.4}
+                              aria-label="Non disponibile"
+                            />
+                          ) : null}
+                          <StatusText label={st.label} tone={st.tone} />
+                        </div>
                         {v.safetyLock?.active ? (
-                          <span className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#b91c1c]">
+                          <span className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-[#b91c1c]">
                             <Lock className="w-3 h-3" />
                             Blocco sicurezza
                           </span>
@@ -613,12 +683,13 @@ export function VehiclesView({
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           {filtered.map((v) => {
             const st = statusMeta(v.stato);
+            const isUnavailable = v.stato !== 'disponibile' || Boolean(v.safetyLock?.active);
             return (
               <article
                 key={v.id}
                 className="bg-white border border-[#e4e7ec] rounded-xl overflow-hidden flex flex-col"
               >
-                <div className="aspect-[4/3] w-full bg-[#eef0f4] overflow-hidden border-b border-[#e4e7ec]">
+                <div className="relative aspect-[4/3] w-full bg-[#eef0f4] overflow-hidden border-b border-[#e4e7ec]">
                   {v.immagineUrl ? (
                     <img
                       src={v.immagineUrl}
@@ -631,6 +702,15 @@ export function VehiclesView({
                       <span className="plate-text text-sm">{v.targa}</span>
                     </div>
                   )}
+                  {isUnavailable ? (
+                    <span
+                      title={`Non disponibile — ${st.label}${v.safetyLock?.active ? ' (Blocco sicurezza)' : ''}`}
+                      aria-label={`Veicolo ${v.targa} non disponibile`}
+                      className="absolute top-3 right-3 w-8 h-8 rounded-full bg-[#dc2626] text-white ring-2 ring-white flex items-center justify-center shadow-md"
+                    >
+                      <Ban className="w-4 h-4" strokeWidth={2.5} />
+                    </span>
+                  ) : null}
                 </div>
                 <div className="p-5 flex-1 flex flex-col justify-between gap-4">
                   <div>
@@ -644,7 +724,16 @@ export function VehiclesView({
                         </p>
                       </div>
                       <div className="flex flex-col items-end gap-1 shrink-0">
-                        <StatusText label={st.label} tone={st.tone} />
+                        <div className="inline-flex items-center gap-1.5">
+                          {isUnavailable ? (
+                            <Ban
+                              className="w-3.5 h-3.5 text-[#dc2626] shrink-0"
+                              strokeWidth={2.4}
+                              aria-label="Non disponibile"
+                            />
+                          ) : null}
+                          <StatusText label={st.label} tone={st.tone} />
+                        </div>
                         {v.safetyLock?.active ? (
                           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#b91c1c]">
                             <Lock className="w-3 h-3" />
@@ -915,7 +1004,14 @@ export function VehiclesView({
               ) : null}
               <div>
                 <p className="text-xs text-[#667085]">Stato operativo</p>
-                <div className="mt-0.5">
+                <div className="mt-0.5 inline-flex items-center gap-1.5">
+                  {detailTarget.stato !== 'disponibile' || detailTarget.safetyLock?.active ? (
+                    <Ban
+                      className="w-3.5 h-3.5 text-[#dc2626] shrink-0"
+                      strokeWidth={2.4}
+                      aria-label="Non disponibile"
+                    />
+                  ) : null}
                   <StatusText
                     label={statusMeta(detailTarget.stato).label}
                     tone={statusMeta(detailTarget.stato).tone}

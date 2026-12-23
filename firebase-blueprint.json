@@ -241,6 +241,7 @@
         "premioAnnuo": { "type": "number" },
         "massimale": { "type": "string", "maxLength": 60 },
         "frazionamento": { "type": "string", "enum": ["Annuale", "Semestrale", "Trimestrale"] },
+        "vetrofaniaFotoId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "note": { "type": "string", "maxLength": 600 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
