@@ -91,7 +91,7 @@ const QUICK_CHECKLIST_ITEMS = [
   'Livelli',
   'Carrozzeria e documenti',
 ];
-const ALL_CATEGORIES: VehicleCategory[] = ['City Car', 'Berlina', 'Station Wagon', 'SUV', 'Furgone'];
+const ALL_CATEGORIES: VehicleCategory[] = ['Auto', 'Furgoncino', 'Van', 'Furgone'];
 const ALL_FUELS: FuelType[] = ['Benzina', 'Diesel', 'Ibrida', 'Plug-in Hybrid', 'Elettrica', 'GPL', 'Metano'];
 
 function bookingStatusMeta(stato: Booking['stato']): {

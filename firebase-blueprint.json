@@ -40,7 +40,7 @@
         },
         "categoria": {
           "type": "string",
-          "enum": ["City Car", "Berlina", "Station Wagon", "SUV", "Furgone"]
+          "enum": ["Auto", "Furgoncino", "Van", "Furgone"]
         },
         "cilindrata": { "type": "integer" },
         "potenzaCv": { "type": "integer" },

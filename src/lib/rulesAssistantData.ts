@@ -273,9 +273,9 @@ export function getFuelSpecificGuidance(alimentazione?: FuelType): { title: stri
 }
 
 export function getCategorySpecificGuidance(categoria?: VehicleCategory): { title: string; notes: string[] } | null {
-  if (categoria === 'Furgone') {
+  if (categoria === 'Furgone' || categoria === 'Van' || categoria === 'Furgoncino') {
     return {
-      title: 'Note operative veicolo commerciale (Furgone)',
+      title: `Note operative veicolo commerciale (${categoria})`,
       notes: [
         'In caso di incidente o frenata d’emergenza, verifica la stabilità del carico prima di aprire il portellone posteriore.',
         'Controlla altezza e ingombro laterale in garage, sottopassi e cantieri; porta sempre con te la copia della delega di guida.',

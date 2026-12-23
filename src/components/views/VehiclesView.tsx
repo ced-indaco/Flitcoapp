@@ -59,7 +59,7 @@ const FUEL_TYPES: FuelType[] = [
   'Metano',
 ];
 
-const CATEGORIES: VehicleCategory[] = ['City Car', 'Berlina', 'Station Wagon', 'SUV', 'Furgone'];
+const CATEGORIES: VehicleCategory[] = ['Auto', 'Furgoncino', 'Van', 'Furgone'];
 
 function statusMeta(stato: VehicleStatus): { label: string; tone: StatusTone } {
   switch (stato) {
@@ -1130,7 +1130,7 @@ function VehicleFormModal({
   const [pneumaticiOmologati, setPneumaticiOmologati] = useState('');
   const [scadenzaLocazione, setScadenzaLocazione] = useState('');
   const [alimentazione, setAlimentazione] = useState<FuelType>('Benzina');
-  const [categoria, setCategoria] = useState<VehicleCategory>('Berlina');
+  const [categoria, setCategoria] = useState<VehicleCategory>('Auto');
   const [cilindrata, setCilindrata] = useState('');
   const [potenzaCv, setPotenzaCv] = useState('');
   const [posti, setPosti] = useState('5');

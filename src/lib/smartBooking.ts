@@ -246,30 +246,34 @@ export function rankVehiclesForSmartMatch(
       }
 
       const isVan = v.categoria === 'Furgone';
-      const isSpacious = v.categoria === 'Station Wagon' || v.categoria === 'SUV' || isVan;
+      const isCommercial = v.categoria === 'Furgone' || v.categoria === 'Van' || v.categoria === 'Furgoncino';
+      const isCompact = v.categoria === 'Auto' || v.categoria === 'Furgoncino';
       if (criteria.cargoNeed === 'carico_ingombrante' || criteria.usageType === 'trasporto_merci') {
         if (isVan) {
           score += 25;
-          reasons.push('Vano carico commerciale ideale');
+          reasons.push('Vano carico ideale per merci/ingombri');
+        } else if (v.categoria === 'Van' || v.categoria === 'Furgoncino') {
+          score += 14;
+          reasons.push(`Categoria ${v.categoria} adatta al carico`);
         } else {
           score -= 30;
         }
       } else if (criteria.cargoNeed === 'attrezzature') {
-        if (isVan || v.categoria === 'Station Wagon') {
-          score += 18;
+        if (isCommercial) {
+          score += 20;
           reasons.push('Spazio carico adatto ad attrezzature');
-        } else if (v.categoria === 'SUV') {
-          score += 10;
         } else {
           score -= 10;
         }
       } else if (criteria.cargoNeed === 'bagagli') {
-        if (isSpacious) {
+        if (v.categoria === 'Van' || v.categoria === 'Furgoncino' || v.categoria === 'Furgone') {
           score += 10;
-          reasons.push('Bagagliaio capiente');
+          reasons.push('Bagagliaio / vano capiente');
+        } else {
+          score += 6;
         }
-      } else if (!isVan) {
-        score += 8;
+      } else if (v.categoria === 'Auto') {
+        score += 10;
         reasons.push('Agile per spostamenti senza carico');
       }
 
@@ -278,7 +282,7 @@ export function rankVehiclesForSmartMatch(
           score += 15;
           reasons.push(`${v.alimentazione}: ideale in città/ZTL`);
         }
-        if (v.categoria === 'City Car' || v.categoria === 'Berlina') {
+        if (isCompact) {
           score += 8;
         }
       } else if (criteria.usageType === 'lunga_distanza') {
@@ -286,7 +290,7 @@ export function rankVehiclesForSmartMatch(
           score += 12;
           reasons.push(`${v.alimentazione}: autonomia adatta a lunghe tratte`);
         }
-        if (v.categoria === 'Station Wagon' || v.categoria === 'SUV' || v.categoria === 'Berlina') {
+        if (v.categoria === 'Auto' || v.categoria === 'Van') {
           score += 6;
         }
       }

@@ -181,7 +181,7 @@ service cloud.firestore {
         && isOptionalString(data, 'scadenzaLocazione', 32)
         && isOptionalString(data, 'schedaPdfUrl', 500)
         && data.alimentazione in ['Benzina', 'Diesel', 'Ibrida', 'Plug-in Hybrid', 'Elettrica', 'GPL', 'Metano']
-        && data.categoria in ['City Car', 'Berlina', 'Station Wagon', 'SUV', 'Furgone']
+        && data.categoria in ['Auto', 'Furgoncino', 'Van', 'Furgone', 'City Car', 'Berlina', 'Station Wagon', 'SUV']
         && isOptionalInt(data, 'cilindrata', 0, 10000)
         && isOptionalInt(data, 'potenzaCv', 0, 2000)
         && data.posti is int && data.posti >= 1 && data.posti <= 9

@@ -38,10 +38,9 @@ export type FuelType =
   | 'Metano';
 
 export type VehicleCategory =
-  | 'City Car'
-  | 'Berlina'
-  | 'Station Wagon'
-  | 'SUV'
+  | 'Auto'
+  | 'Furgoncino'
+  | 'Van'
   | 'Furgone';
 
 export type VehicleStatus =
