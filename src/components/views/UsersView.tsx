@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Lock, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { AccessRole, AppUser } from '../../types/fleet';
-import { ADMIN_EMAIL } from '../../lib/firebase';
+import { ADMIN_EMAIL, ADMIN_EMAILS, isAdminEmail } from '../../lib/firebase';
 import { todayISO } from '../../lib/format';
 import {
   ConfirmDialog,
@@ -17,7 +17,7 @@ import {
 const ROLE_META: Record<AccessRole, { label: string; description: string; tone: 'ok' | 'info' | 'warn' | 'neutral' }> = {
   admin: {
     label: 'Admin',
-    description: 'Accesso completo e gestione utenti (riservato esclusivamente a CED)',
+    description: 'Accesso completo e gestione utenti (CED e Raniero Romagnoli)',
     tone: 'info',
   },
   gestione: {
@@ -53,20 +53,33 @@ export function UsersView({
   const [editing, setEditing] = useState<AppUser | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AppUser | null>(null);
 
-  // Garantisce che l'account Admin CED sia sempre visualizzato in cima
+  // Garantisce che entrambi gli account Admin protetti siano sempre visualizzati in cima
   const combinedUsers = useMemo(() => {
-    const hasCed = users.some((u) => u.email.toLowerCase() === ADMIN_EMAIL);
-    const cedEntry: AppUser = {
-      id: ADMIN_EMAIL,
-      email: ADMIN_EMAIL,
-      nome: 'CED',
-      reparto: 'IT / Amministrazione',
-      ruolo: 'admin',
-      attivo: true,
-      note: 'Account amministratore unico di FLITCO',
-      createdAt: todayISO(),
-    };
-    const baseList = hasCed ? users : [cedEntry, ...users];
+    const protectedSeeds: AppUser[] = [
+      {
+        id: ADMIN_EMAIL,
+        email: ADMIN_EMAIL,
+        nome: 'CED',
+        reparto: 'IT / Amministrazione',
+        ruolo: 'admin',
+        attivo: true,
+        note: 'Account amministratore di FLITCO',
+        createdAt: todayISO(),
+      },
+      {
+        id: 'r.romagnoli@itco-italia.it',
+        email: 'r.romagnoli@itco-italia.it',
+        nome: 'Raniero Romagnoli',
+        reparto: 'Direzione / Amministrazione',
+        ruolo: 'admin',
+        attivo: true,
+        note: 'Account amministratore di FLITCO',
+        createdAt: todayISO(),
+      },
+    ];
+    const existingSet = new Set(users.map((u) => u.email.toLowerCase()));
+    const missingSeeds = protectedSeeds.filter((s) => !existingSet.has(s.email.toLowerCase()));
+    const baseList = [...missingSeeds, ...users];
     const q = search.trim().toLowerCase();
     return [...baseList]
       .filter((u) => {
@@ -79,8 +92,11 @@ export function UsersView({
         );
       })
       .sort((a, b) => {
-        if (a.email.toLowerCase() === ADMIN_EMAIL) return -1;
-        if (b.email.toLowerCase() === ADMIN_EMAIL) return 1;
+        const aIdx = (ADMIN_EMAILS as readonly string[]).indexOf(a.email.toLowerCase());
+        const bIdx = (ADMIN_EMAILS as readonly string[]).indexOf(b.email.toLowerCase());
+        if (aIdx !== -1 && bIdx !== -1) return aIdx - bIdx;
+        if (aIdx !== -1) return -1;
+        if (bIdx !== -1) return 1;
         return a.nome.localeCompare(b.nome);
       });
   }, [users, search]);
@@ -134,7 +150,7 @@ export function UsersView({
         </div>
         {!isAdmin ? (
           <p className="text-xs text-[#667085]">
-            Solo l’account <span className="font-mono text-[#0c1e35]">CED ({ADMIN_EMAIL})</span> può aggiungere o modificare utenti.
+            Solo gli account <span className="font-mono text-[#0c1e35]">Admin</span> ({ADMIN_EMAILS.join(', ')}) possono aggiungere o modificare utenti.
           </p>
         ) : null}
       </div>
@@ -169,8 +185,8 @@ export function UsersView({
               </thead>
               <tbody className="divide-y divide-[#e4e7ec] text-sm">
                 {combinedUsers.map((u) => {
-                  const isCed = u.email.toLowerCase() === ADMIN_EMAIL;
-                  const meta = ROLE_META[isCed ? 'admin' : u.ruolo];
+                  const isProtectedAdmin = isAdminEmail(u.email);
+                  const meta = ROLE_META[isProtectedAdmin ? 'admin' : u.ruolo];
                   return (
                     <tr key={u.email} className="hover:bg-[#fafbfc]">
                       <td className="py-3 px-4 whitespace-nowrap">
@@ -185,18 +201,18 @@ export function UsersView({
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
                         <StatusText
-                          label={isCed || u.attivo ? 'Attivo' : 'Disabilitato'}
-                          tone={isCed || u.attivo ? 'ok' : 'danger'}
+                          label={isProtectedAdmin || u.attivo ? 'Attivo' : 'Disabilitato'}
+                          tone={isProtectedAdmin || u.attivo ? 'ok' : 'danger'}
                         />
                       </td>
                       <td className="py-3 px-4 text-xs text-[#5b6472] max-w-[240px] truncate">
                         {u.note || '—'}
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
-                        {isCed ? (
+                        {isProtectedAdmin ? (
                           <span
                             className="inline-flex items-center gap-1 text-xs text-[#667085]"
-                            title="L’account Admin CED è protetto e non modificabile"
+                            title="Account Admin protetto dalle regole Firestore"
                           >
                             <Lock className="w-3.5 h-3.5" />
                             Protetto
@@ -331,8 +347,8 @@ function UserFormModal({
       setError('Inserisci un indirizzo email valido.');
       return;
     }
-    if (normalized === ADMIN_EMAIL) {
-      setError('L’account CED è già configurato come unico Admin.');
+    if (isAdminEmail(normalized)) {
+      setError('Questo account è già configurato come Admin protetto.');
       return;
     }
     if (!initial && existingEmails.includes(normalized)) {
@@ -360,7 +376,7 @@ function UserFormModal({
       open={open}
       onClose={onClose}
       title={initial ? 'Modifica utente' : 'Nuovo utente abilitato'}
-      subtitle="Il ruolo Admin resta riservato esclusivamente all’account CED (ced@indaco-servizi.eu)."
+      subtitle="Il ruolo Admin è riservato agli account autorizzati (CED e Raniero Romagnoli) e verificato nelle regole Firestore."
       size="md"
       footer={
         <>

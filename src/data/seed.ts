@@ -18,6 +18,8 @@ export function createSeedData(): FleetData {
   return {
     roadTaxes: [],
     fuelLogs: [],
+    operatingSites: [],
+    ocrDocuments: [],
     vehicles: [
       {
         id: 'veh-fiat-500e',

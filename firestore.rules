@@ -16,9 +16,13 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
-    // Admin is STRICTLY limited to the single CED account
+    // Admin accounts strictly enforced server-side (normalized lowercase)
     function isAdmin() {
-      return isVerified() && request.auth.token.email == 'ced@indaco-servizi.eu';
+      return isVerified()
+        && request.auth.token.email.lower() in [
+          'ced@indaco-servizi.eu',
+          'r.romagnoli@itco-italia.it'
+        ];
     }
 
     function userDocPath(email) {
@@ -141,8 +145,8 @@ service cloud.firestore {
         && isNonEmptyString(data.nome, 120)
         && isOptionalString(data, 'reparto', 80)
         && (
-          (emailKey == 'ced@indaco-servizi.eu' && data.ruolo == 'admin' && data.attivo == true) ||
-          (emailKey != 'ced@indaco-servizi.eu' && data.ruolo in ['base', 'prenotazioni', 'gestione'])
+          (emailKey in ['ced@indaco-servizi.eu', 'r.romagnoli@itco-italia.it'] && data.ruolo == 'admin' && data.attivo == true) ||
+          (!(emailKey in ['ced@indaco-servizi.eu', 'r.romagnoli@itco-italia.it']) && data.ruolo in ['base', 'prenotazioni', 'gestione'])
         )
         && data.attivo is bool
         && isOptionalString(data, 'note', 500)
@@ -160,7 +164,7 @@ service cloud.firestore {
           'dataImmatricolazione', 'numeroTelaio', 'motorizzazione', 'potenzaKw',
           'pneumaticiOmologati', 'scadenzaLocazione', 'schedaPdfUrl',
           'alimentazione', 'categoria', 'cilindrata', 'potenzaCv', 'posti',
-          'kmAttuali', 'costoKmAci', 'aciInfo', 'stato', 'sede', 'immagineUrl',
+          'kmAttuali', 'costoKmAci', 'aciInfo', 'stato', 'sede', 'sedeId', 'immagineUrl',
           'note', 'dismissioneData', 'dismissioneMotivo', 'createdAt', 'updatedAt'
         ])
         && isOptionalString(data, 'id', 128)
@@ -186,6 +190,7 @@ service cloud.firestore {
         && isValidAciInfo(data)
         && data.stato in ['disponibile', 'prenotato', 'in_uso', 'manutenzione', 'dismesso']
         && isNonEmptyString(data.sede, 100)
+        && (!('sedeId' in data) || isValidId(data.sedeId))
         && isValidVehicleImage(data)
         && isOptionalString(data, 'note', 1000)
         && isOptionalString(data, 'dismissioneData', 32)
@@ -411,10 +416,10 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    // Collection: app_users (RBAC access registry — Admin strictly limited to ced@indaco-servizi.eu)
+    // Collection: app_users (RBAC access registry — Admin strictly limited to allowlisted accounts)
     match /app_users/{emailKey} {
       allow get: if isVerified() && isValidEmailKey(emailKey) && (
-        emailKey == request.auth.token.email || isAdmin() || isGestione()
+        emailKey == request.auth.token.email.lower() || isAdmin() || isGestione()
       );
       allow list: if isAdmin() || isGestione();
       allow create: if isAdmin()
@@ -430,7 +435,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow delete: if isAdmin()
         && isValidEmailKey(emailKey)
-        && emailKey != 'ced@indaco-servizi.eu';
+        && !(emailKey in ['ced@indaco-servizi.eu', 'r.romagnoli@itco-italia.it']);
     }
 
     // Collection: vehicles (Prenotazioni can read & update status/km during booking workflow)
@@ -613,6 +618,98 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
       allow delete: if isGestione() && isValidId(recordId);
+    }
+
+    function isValidOperatingSite(data) {
+      return data.keys().hasAll(['nome', 'paese', 'attiva', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'nome', 'indirizzo', 'citta', 'paese', 'referente', 'note',
+          'attiva', 'createdAt', 'updatedAt'
+        ])
+        && isOptionalString(data, 'id', 128)
+        && isNonEmptyString(data.nome, 100)
+        && isOptionalString(data, 'indirizzo', 200)
+        && isOptionalString(data, 'citta', 100)
+        && isNonEmptyString(data.paese, 80)
+        && isOptionalString(data, 'referente', 120)
+        && isOptionalString(data, 'note', 600)
+        && data.attiva is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Collection: operating_sites (Sedi operative — readable by booking users for contextual country rules)
+    match /operating_sites/{siteId} {
+      allow get: if isBookingReader() && isValidId(siteId);
+      allow list: if isBookingReader();
+      allow create: if isGestione()
+        && isValidId(siteId)
+        && isValidOperatingSite(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isGestione()
+        && isValidId(siteId)
+        && isValidOperatingSite(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isGestione() && isValidId(siteId);
+    }
+
+    function isValidOcrDocument(data) {
+      return data.keys().hasAll(['ownerId', 'tipoDocumento', 'stato', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'ownerEmail', 'tipoDocumento', 'stato', 'data', 'importo',
+          'litri', 'iva', 'aliquotaIva', 'targa', 'vehicleId', 'fornitore',
+          'km', 'note', 'fotoId', 'linkedRecordId', 'approvedBy', 'approvedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isOptionalString(data, 'ownerEmail', 160)
+        && data.tipoDocumento in ['rifornimento', 'officina']
+        && data.stato in ['pending_review', 'approved', 'rejected']
+        && isOptionalString(data, 'data', 32)
+        && isOptionalNumber(data, 'importo', 0, 200000)
+        && isOptionalNumber(data, 'litri', 0, 2000)
+        && isOptionalNumber(data, 'iva', 0, 100000)
+        && isOptionalNumber(data, 'aliquotaIva', 0, 100)
+        && isOptionalString(data, 'targa', 20)
+        && (!('vehicleId' in data) || isValidId(data.vehicleId))
+        && isOptionalString(data, 'fornitore', 160)
+        && isOptionalInt(data, 'km', 0, 2000000)
+        && isOptionalString(data, 'note', 600)
+        && (!('fotoId' in data) || isValidId(data.fotoId))
+        && (!('linkedRecordId' in data) || isValidId(data.linkedRecordId))
+        && isOptionalString(data, 'approvedBy', 160)
+        && isOptionalString(data, 'approvedAt', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Collection: ocr_documents (Prenotazioni can upload own pending_review metadata; only Gestione/Admin approve)
+    match /ocr_documents/{docId} {
+      allow get: if isValidId(docId) && (
+        isFullReader() || (isPrenotazioni() && existing().ownerId == request.auth.uid)
+      );
+      allow list: if isFullReader() || (isPrenotazioni() && resource.data.ownerId == request.auth.uid);
+      allow create: if isValidId(docId)
+        && isValidOcrDocument(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isGestione()
+          || (
+            isPrenotazioni()
+            && incoming().ownerId == request.auth.uid
+            && incoming().stato == 'pending_review'
+          )
+        );
+      allow update: if isGestione()
+        && isValidId(docId)
+        && isValidOcrDocument(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isGestione() && isValidId(docId);
     }
   }
 }

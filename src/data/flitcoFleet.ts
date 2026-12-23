@@ -15,6 +15,8 @@ export function createFlitcoRealFleetData(): FleetData {
   return {
     roadTaxes: [],
     fuelLogs: [],
+    operatingSites: [],
+    ocrDocuments: [],
     vehicles: [
       {
         id: 'veh-ak245jm',

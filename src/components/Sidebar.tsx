@@ -2,6 +2,7 @@ import React from 'react';
 import {
   AlertTriangle,
   Archive,
+  Building2,
   CalendarClock,
   Car,
   ClipboardCheck,
@@ -10,6 +11,7 @@ import {
   History,
   LayoutDashboard,
   LogOut,
+  ScanLine,
   ShieldCheck,
   UserCog,
   Users,
@@ -61,6 +63,8 @@ export function Sidebar({
     incidentiAperti: number;
     dismessi: number;
     autisti: number;
+    sedi: number;
+    ocrPending: number;
     utenti: number;
   };
   mobileOpen: boolean;
@@ -81,6 +85,7 @@ export function Sidebar({
       label: 'Parco Veicoli',
       items: [
         { id: 'veicoli', label: 'Veicoli', icon: Car, count: counts.veicoli },
+        { id: 'sedi', label: 'Sedi operative', icon: Building2, count: counts.sedi },
         { id: 'dismessi', label: 'Veicoli dismessi', icon: Archive, count: counts.dismessi },
       ],
     },
@@ -89,6 +94,7 @@ export function Sidebar({
       items: [
         { id: 'scadenziario', label: 'Scadenziario', icon: Clock, count: counts.scadenziario },
         { id: 'rifornimenti', label: 'Rifornimenti', icon: Fuel, count: counts.rifornimenti },
+        { id: 'ocr', label: 'Documenti OCR', icon: ScanLine, count: counts.ocrPending },
         { id: 'tagliandi', label: 'Tagliandi', icon: Wrench, count: counts.tagliandi },
         { id: 'revisioni', label: 'Revisioni', icon: ClipboardCheck, count: counts.revisioni },
         { id: 'assicurazioni', label: 'Assicurazioni', icon: ShieldCheck, count: counts.assicurazioni },
@@ -176,7 +182,9 @@ export function Sidebar({
                                 ? 'text-[#0b63e5]'
                                 : (item.id === 'incidenti' || item.id === 'scadenziario') && item.count > 0
                                   ? 'text-[#b91c1c] font-semibold'
-                                  : 'text-[#667085]'
+                                  : item.id === 'ocr' && item.count > 0
+                                    ? 'text-[#b45309] font-semibold'
+                                    : 'text-[#667085]'
                             }`}
                           >
                             {item.count}

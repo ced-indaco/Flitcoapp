@@ -12,11 +12,13 @@ import {
   Plus,
   RefreshCw,
   Search,
+  ShieldAlert,
   Trash2,
 } from 'lucide-react';
 import {
   AciCostInfo,
   FuelType,
+  OperatingSite,
   Vehicle,
   VehicleCategory,
   VehicleStatus,
@@ -74,20 +76,26 @@ function statusMeta(stato: VehicleStatus): { label: string; tone: StatusTone } {
 
 export function VehiclesView({
   vehicles,
+  operatingSites = [],
   canEdit,
   onSaveVehicle,
+  onUpdateVehicleSite,
   onUpdateAci,
   onDecommission,
   onQuickBook,
+  onOpenRules,
   openNewTrigger,
   onConsumeNewTrigger,
 }: {
   vehicles: Vehicle[];
+  operatingSites?: OperatingSite[];
   canEdit: boolean;
   onSaveVehicle: (vehicle: Vehicle) => void;
+  onUpdateVehicleSite?: (vehicleId: string, sedeNome: string, sedeId?: string) => void;
   onUpdateAci: (vehicleId: string, costoKm: number, info?: AciCostInfo) => void;
   onDecommission: (vehicleId: string, data: string, motivo: string) => void;
   onQuickBook: (vehicleId: string) => void;
+  onOpenRules?: (vehicleId: string) => void;
   openNewTrigger?: boolean;
   onConsumeNewTrigger?: () => void;
 }) {
@@ -497,6 +505,16 @@ export function VehiclesView({
                           >
                             <Eye className="w-4 h-4" />
                           </button>
+                          {onOpenRules ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenRules(v.id)}
+                              title="Regole & Sinistri"
+                              className="p-1.5 text-[#5b6472] hover:text-[#0b63e5] hover:bg-[#eff4ff] rounded-md transition-colors"
+                            >
+                              <ShieldAlert className="w-4 h-4" />
+                            </button>
+                          ) : null}
                           {v.schedaPdfUrl ? (
                             <a
                               href={v.schedaPdfUrl}
@@ -664,6 +682,15 @@ export function VehiclesView({
                     >
                       Dettagli
                     </button>
+                    {onOpenRules ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenRules(v.id)}
+                        className={`${btnSecondaryClass} py-2 px-3 text-xs`}
+                      >
+                        Regole
+                      </button>
+                    ) : null}
                     {canEdit ? (
                       <>
                         <button
@@ -717,6 +744,16 @@ export function VehiclesView({
                 <span />
               )}
               <div className="flex items-center gap-2">
+                {onOpenRules ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenRules(detailTarget.id)}
+                    className={btnSecondaryClass}
+                  >
+                    <ShieldAlert className="w-4 h-4" />
+                    Regole &amp; Sinistri
+                  </button>
+                ) : null}
                 {canEdit ? (
                   <button
                     type="button"
@@ -811,6 +848,37 @@ export function VehiclesView({
                   />
                 </div>
               </div>
+              <div className="sm:col-span-2 pt-2 border-t border-[#e4e7ec]">
+                <p className="text-xs text-[#667085] mb-1">Sede operativa assegnata</p>
+                {canEdit && onUpdateVehicleSite && operatingSites.length > 0 ? (
+                  <select
+                    value={detailTarget.sedeId || ''}
+                    onChange={(e) => {
+                      const chosenId = e.target.value;
+                      const site = operatingSites.find((s) => s.id === chosenId);
+                      if (site) {
+                        onUpdateVehicleSite(detailTarget.id, site.nome, site.id);
+                        setDetailTarget({ ...detailTarget, sede: site.nome, sedeId: site.id });
+                      }
+                    }}
+                    className={`${inputClass} py-1.5 text-xs max-w-sm`}
+                  >
+                    {!detailTarget.sedeId ? (
+                      <option value="">{detailTarget.sede} (testo storico)</option>
+                    ) : null}
+                    {operatingSites
+                      .filter((s) => s.attiva || s.id === detailTarget.sedeId)
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.nome} — {s.paese}
+                          {!s.attiva ? ' (disattiva)' : ''}
+                        </option>
+                      ))}
+                  </select>
+                ) : (
+                  <p className="text-[#0c1e35] font-medium">{detailTarget.sede}</p>
+                )}
+              </div>
             </div>
             {detailTarget.note ? (
               <div>
@@ -828,6 +896,7 @@ export function VehiclesView({
       <VehicleFormModal
         open={formOpen}
         initial={editing}
+        operatingSites={operatingSites}
         onClose={() => {
           setFormOpen(false);
           setEditing(null);
@@ -904,11 +973,13 @@ export function VehiclesView({
 function VehicleFormModal({
   open,
   initial,
+  operatingSites = [],
   onClose,
   onSave,
 }: {
   open: boolean;
   initial: Vehicle | null;
+  operatingSites?: OperatingSite[];
   onClose: () => void;
   onSave: (vehicle: Vehicle) => void;
 }) {
@@ -932,6 +1003,7 @@ function VehicleFormModal({
   const [costoKmAci, setCostoKmAci] = useState('0.50');
   const [stato, setStato] = useState<VehicleStatus>('disponibile');
   const [sede, setSede] = useState('Sede operativa');
+  const [sedeId, setSedeId] = useState<string>('');
   const [immagineUrl, setImmagineUrl] = useState('');
   const [imageUploading, setImageUploading] = useState(false);
   const [note, setNote] = useState('');
@@ -961,6 +1033,7 @@ function VehicleFormModal({
       setCostoKmAci(initial.costoKmAci ? String(initial.costoKmAci) : '');
       setStato(initial.stato);
       setSede(initial.sede);
+      setSedeId(initial.sedeId || '');
       setImmagineUrl(initial.immagineUrl || '');
       setNote(initial.note || '');
     } else {
@@ -983,13 +1056,15 @@ function VehicleFormModal({
       setKmAttuali('0');
       setCostoKmAci('');
       setStato('disponibile');
-      setSede('Sede operativa');
+      const defaultSite = operatingSites.find((s) => s.attiva);
+      setSede(defaultSite?.nome || 'Sede operativa');
+      setSedeId(defaultSite?.id || '');
       setImmagineUrl('');
       setNote('');
     }
     setImageUploading(false);
     setError('');
-  }, [open, initial]);
+  }, [open, initial, operatingSites]);
 
   const handleImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1055,6 +1130,7 @@ function VehicleFormModal({
       aciInfo: initial?.aciInfo,
       stato,
       sede: sede.trim() || 'Sede operativa',
+      sedeId: sedeId || undefined,
       immagineUrl: trimmedImg,
       note: note.trim() || undefined,
       createdAt: initial?.createdAt || todayISO(),
@@ -1321,8 +1397,38 @@ function VehicleFormModal({
             />
           </Field>
         </div>
-        <Field label="Sede assegnazione">
-          <input value={sede} onChange={(e) => setSede(e.target.value)} className={inputClass} />
+        <Field
+          label="Sede operativa assegnata"
+          hint={
+            operatingSites.length > 0
+              ? 'Seleziona da una delle sedi operative configurate (mantiene compatibilità col nome sede storico).'
+              : 'Puoi creare e gestire le sedi dalla sezione Sedi operative.'
+          }
+        >
+          {operatingSites.length > 0 ? (
+            <select
+              value={sedeId}
+              onChange={(e) => {
+                const chosen = e.target.value;
+                setSedeId(chosen);
+                const found = operatingSites.find((s) => s.id === chosen);
+                if (found) setSede(found.nome);
+              }}
+              className={inputClass}
+            >
+              <option value="">{sede ? `${sede} (testo attuale)` : 'Seleziona sede...'}</option>
+              {operatingSites
+                .filter((s) => s.attiva || s.id === sedeId)
+                .map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.nome} — {s.paese}
+                    {!s.attiva ? ' (disattiva)' : ''}
+                  </option>
+                ))}
+            </select>
+          ) : (
+            <input value={sede} onChange={(e) => setSede(e.target.value)} className={inputClass} />
+          )}
         </Field>
         <Field label="Note operative">
           <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} className={inputClass} />

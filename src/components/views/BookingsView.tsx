@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, Camera, CheckCircle2, FileText, Play, Plus } from 'lucide-react';
+import { AlertTriangle, Camera, CheckCircle2, FileText, Play, Plus, ScanLine, ShieldAlert } from 'lucide-react';
 import {
   Booking,
   ChecklistItem,
@@ -114,6 +114,8 @@ export function BookingsView({
   onConsumeTriggers,
   mobileMode = false,
   currentUserEmail,
+  onOpenOcr,
+  onOpenRules,
 }: {
   vehicles: Vehicle[];
   drivers: Driver[];
@@ -151,6 +153,8 @@ export function BookingsView({
   onConsumeTriggers?: () => void;
   mobileMode?: boolean;
   currentUserEmail?: string | null;
+  onOpenOcr?: () => void;
+  onOpenRules?: (vehicleId?: string) => void;
 }) {
   const [filter, setFilter] = useState<'tutte' | 'prenotata' | 'in_corso'>('tutte');
   const [newOpen, setNewOpen] = useState(false);
@@ -224,6 +228,30 @@ export function BookingsView({
               In corso ({countInCorso})
             </button>
           </div>
+          {onOpenOcr || onOpenRules ? (
+            <div className="grid grid-cols-2 gap-2">
+              {onOpenOcr && canEdit ? (
+                <button
+                  type="button"
+                  onClick={onOpenOcr}
+                  className={`${btnSecondaryClass} min-h-[42px] text-xs justify-center`}
+                >
+                  <ScanLine className="w-3.5 h-3.5 text-[#0b63e5]" />
+                  Scansiona ricevuta
+                </button>
+              ) : null}
+              {onOpenRules ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenRules()}
+                  className={`${btnSecondaryClass} min-h-[42px] text-xs justify-center`}
+                >
+                  <ShieldAlert className="w-3.5 h-3.5 text-[#b45309]" />
+                  Regole &amp; Sinistri
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : (
         <>
@@ -234,12 +262,26 @@ export function BookingsView({
                 Ciclo completo: prenotazione, ritiro con foto, segnalazioni in corso e consegna con calcolo km ACI.
               </p>
             </div>
-            {canEdit ? (
-              <button type="button" onClick={() => setNewOpen(true)} className={btnPrimaryClass}>
-                <Plus className="w-4 h-4" />
-                Nuova prenotazione
-              </button>
-            ) : null}
+            <div className="flex flex-wrap items-center gap-2">
+              {onOpenRules ? (
+                <button type="button" onClick={() => onOpenRules()} className={btnSecondaryClass}>
+                  <ShieldAlert className="w-4 h-4 text-[#b45309]" />
+                  Regole &amp; Sinistri
+                </button>
+              ) : null}
+              {onOpenOcr && canEdit ? (
+                <button type="button" onClick={onOpenOcr} className={btnSecondaryClass}>
+                  <ScanLine className="w-4 h-4 text-[#0b63e5]" />
+                  Scansiona ricevuta
+                </button>
+              ) : null}
+              {canEdit ? (
+                <button type="button" onClick={() => setNewOpen(true)} className={btnPrimaryClass}>
+                  <Plus className="w-4 h-4" />
+                  Nuova prenotazione
+                </button>
+              ) : null}
+            </div>
           </div>
 
           {/* Filter segmented control */}

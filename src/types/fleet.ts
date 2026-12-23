@@ -11,6 +11,8 @@ export type AppSection =
   | 'autisti'
   | 'scadenziario'
   | 'rifornimenti'
+  | 'sedi'
+  | 'ocr'
   | 'utenti';
 
 export type AccessRole = 'base' | 'prenotazioni' | 'gestione' | 'admin';
@@ -92,6 +94,7 @@ export interface Vehicle {
   aciInfo?: AciCostInfo;
   stato: VehicleStatus;
   sede: string;
+  sedeId?: string;
   immagineUrl?: string;
   note?: string;
   dismissioneData?: string;
@@ -267,6 +270,46 @@ export interface FuelLogRecord {
   note?: string;
 }
 
+export interface OperatingSite {
+  id: string;
+  nome: string;
+  indirizzo?: string;
+  citta?: string;
+  paese: string;
+  referente?: string;
+  note?: string;
+  attiva: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export type OcrDocumentType = 'rifornimento' | 'officina';
+export type OcrDocumentStatus = 'pending_review' | 'approved' | 'rejected';
+
+export interface OcrDocumentRecord {
+  id: string;
+  ownerId: string;
+  ownerEmail?: string;
+  tipoDocumento: OcrDocumentType;
+  stato: OcrDocumentStatus;
+  data?: string | null;
+  importo?: number | null;
+  litri?: number | null;
+  iva?: number | null;
+  aliquotaIva?: number | null;
+  targa?: string | null;
+  vehicleId?: string;
+  fornitore?: string | null;
+  km?: number | null;
+  note?: string | null;
+  fotoId?: string;
+  linkedRecordId?: string;
+  approvedBy?: string;
+  approvedAt?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface FleetData {
   vehicles: Vehicle[];
   drivers: Driver[];
@@ -277,4 +320,6 @@ export interface FleetData {
   incidents: IncidentRecord[];
   roadTaxes: RoadTaxRecord[];
   fuelLogs: FuelLogRecord[];
+  operatingSites: OperatingSite[];
+  ocrDocuments: OcrDocumentRecord[];
 }

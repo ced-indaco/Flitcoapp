@@ -21,10 +21,13 @@ import {
   InspectionRecord,
   InsuranceRecord,
   MaintenanceRecord,
+  OcrDocumentRecord,
+  OperatingSite,
   RoadTaxRecord,
   Vehicle,
 } from './types/fleet';
-import { ADMIN_EMAIL, auth } from './lib/firebase';
+import { ADMIN_EMAILS, auth } from './lib/firebase';
+import { createId, todayISO } from './lib/format';
 import {
   cancelBookingAtomic,
   createBookingAtomic,
@@ -36,6 +39,8 @@ import {
   deleteInspectionDoc,
   deleteInsuranceDoc,
   deleteMaintenanceDoc,
+  deleteOcrDocumentDoc,
+  deleteOperatingSiteDoc,
   deleteRoadTaxDoc,
   deleteVehicleDoc,
   ensureCedAdminDoc,
@@ -49,6 +54,7 @@ import {
   restoreVehicleDoc,
   setVehicleWorkshopStatus,
   updateVehicleAciDoc,
+  updateVehicleSiteDoc,
   upsertAppUserDoc,
   upsertDriverDoc,
   upsertFuelLogDoc,
@@ -56,6 +62,8 @@ import {
   upsertInspectionDoc,
   upsertInsuranceDoc,
   upsertMaintenanceDoc,
+  upsertOcrDocumentDoc,
+  upsertOperatingSiteDoc,
   upsertRoadTaxDoc,
   upsertVehicleDoc,
 } from './lib/firestoreRepo';
@@ -81,12 +89,17 @@ import { DecommissionedView } from './components/views/DecommissionedView';
 import { DriversView } from './components/views/DriversView';
 import { DeadlinesView } from './components/views/DeadlinesView';
 import { FuelView } from './components/views/FuelView';
+import { OperatingSitesView } from './components/views/OperatingSitesView';
+import { OcrDocumentsView } from './components/views/OcrDocumentsView';
 import { UsersView } from './components/views/UsersView';
 import { ExportContabileModal } from './components/ExportContabileModal';
+import { OcrUploadModal } from './components/OcrUploadModal';
+import { RulesAssistantDrawer } from './components/RulesAssistantDrawer';
 
 const SECTION_LABELS: Record<AppSection, string> = {
   panoramica: 'Panoramica',
   veicoli: 'Veicoli',
+  sedi: 'Sedi operative',
   prenotazioni: 'Prenotazioni',
   storico: 'Storico prenotazioni',
   tagliandi: 'Tagliandi',
@@ -94,6 +107,7 @@ const SECTION_LABELS: Record<AppSection, string> = {
   assicurazioni: 'Assicurazioni',
   scadenziario: 'Scadenziario',
   rifornimenti: 'Rifornimenti',
+  ocr: 'Documenti OCR',
   incidenti: 'Incidenti',
   dismessi: 'Veicoli dismessi',
   autisti: 'Autisti',
@@ -104,7 +118,7 @@ const ROLE_HEADER_META: Record<
   AccessRole,
   { label: string; tone: 'ok' | 'info' | 'warn' | 'neutral' }
 > = {
-  admin: { label: 'Admin · CED', tone: 'info' },
+  admin: { label: 'Admin', tone: 'info' },
   gestione: { label: 'Gestione', tone: 'ok' },
   prenotazioni: { label: 'Prenotazioni', tone: 'warn' },
   base: { label: 'Base · Sola lettura', tone: 'neutral' },
@@ -120,6 +134,8 @@ const EMPTY_FLEET: FleetData = {
   incidents: [],
   roadTaxes: [],
   fuelLogs: [],
+  operatingSites: [],
+  ocrDocuments: [],
 };
 
 export default function App() {
@@ -138,6 +154,9 @@ export default function App() {
   const [preselectedVehicleId, setPreselectedVehicleId] = useState<string | null>(null);
   const [newBookingTrigger, setNewBookingTrigger] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [ocrModalOpen, setOcrModalOpen] = useState(false);
+  const [rulesDrawerOpen, setRulesDrawerOpen] = useState(false);
+  const [rulesVehicleId, setRulesVehicleId] = useState<string | null>(null);
   const [deadlineRules, setDeadlineRules] = useState<DeadlineRules>(() => loadDeadlineRules());
   const [toast, setToast] = useState<string | null>(null);
   const [isSmartphone, setIsSmartphone] = useState<boolean>(() =>
@@ -241,7 +260,9 @@ export default function App() {
       incidentiAperti: data.incidents.filter((i) => i.stato !== 'chiusa').length,
       dismessi: data.vehicles.filter((v) => v.stato === 'dismesso').length,
       autisti: data.drivers.length,
-      utenti: Math.max(1, appUsers.length),
+      sedi: data.operatingSites.filter((s) => s.attiva).length,
+      ocrPending: data.ocrDocuments.filter((d) => d.stato === 'pending_review').length,
+      utenti: Math.max(ADMIN_EMAILS.length, appUsers.length),
     }),
     [data, appUsers, urgentDeadlinesCount],
   );
@@ -756,6 +777,210 @@ export default function App() {
     }
   };
 
+  // Operating Sites (Sedi operative)
+  const handleSaveOperatingSite = async (site: OperatingSite, isCreate: boolean) => {
+    if (!canEdit) return;
+    try {
+      await upsertOperatingSiteDoc(site, isCreate);
+      setData((prev) => ({
+        ...prev,
+        operatingSites: isCreate
+          ? [site, ...prev.operatingSites]
+          : prev.operatingSites.map((s) => (s.id === site.id ? site : s)),
+      }));
+      notify(`Sede "${site.nome}" salvata.`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Errore salvataggio sede operativa.');
+    }
+  };
+
+  const handleDeleteOperatingSite = async (id: string) => {
+    if (!canEdit) return;
+    try {
+      await deleteOperatingSiteDoc(id);
+      setData((prev) => ({
+        ...prev,
+        operatingSites: prev.operatingSites.filter((s) => s.id !== id),
+      }));
+      notify('Sede operativa eliminata.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Errore eliminazione sede operativa.');
+    }
+  };
+
+  const handleUpdateVehicleSite = async (vehicleId: string, sedeNome: string, sedeId?: string) => {
+    if (!canEdit) return;
+    try {
+      await updateVehicleSiteDoc(vehicleId, sedeNome, sedeId);
+      setData((prev) => ({
+        ...prev,
+        vehicles: prev.vehicles.map((v) =>
+          v.id === vehicleId ? { ...v, sede: sedeNome, sedeId } : v,
+        ),
+      }));
+      notify(`Sede aggiornata a "${sedeNome}".`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Errore aggiornamento sede veicolo.');
+    }
+  };
+
+  // OCR Documents (Scontrini e fatture officina)
+  const applyApprovedOcrSideEffects = async (
+    ocrDoc: OcrDocumentRecord,
+  ): Promise<string | undefined> => {
+    if (!user || !canEdit || !ocrDoc.vehicleId) return undefined;
+    const veh = data.vehicles.find((v) => v.id === ocrDoc.vehicleId);
+    if (!veh) return undefined;
+
+    if (ocrDoc.tipoDocumento === 'rifornimento') {
+      if (typeof ocrDoc.litri === 'number' && ocrDoc.litri > 0) {
+        const importoVal = typeof ocrDoc.importo === 'number' ? ocrDoc.importo : 0;
+        const fuelRec: FuelLogRecord = {
+          id: createId('fuel'),
+          vehicleId: veh.id,
+          data: ocrDoc.data || todayISO(),
+          km: typeof ocrDoc.km === 'number' && ocrDoc.km > 0 ? Math.round(ocrDoc.km) : veh.kmAttuali,
+          litri: ocrDoc.litri,
+          importoTotale: importoVal,
+          prezzoAlLitro: ocrDoc.litri > 0 ? Math.round((importoVal / ocrDoc.litri) * 1000) / 1000 : 0,
+          pienoCompleto: true,
+          stazione: ocrDoc.fornitore || undefined,
+          note: ocrDoc.note ? `[OCR] ${ocrDoc.note}` : 'Inserito da scansione OCR approvata',
+        };
+        await upsertFuelLogDoc(fuelRec, user.uid, true);
+        setData((prev) => ({ ...prev, fuelLogs: [fuelRec, ...prev.fuelLogs] }));
+        return fuelRec.id;
+      }
+      return undefined;
+    }
+
+    const mntRec: MaintenanceRecord = {
+      id: createId('mnt'),
+      vehicleId: veh.id,
+      data: ocrDoc.data || todayISO(),
+      km: typeof ocrDoc.km === 'number' && ocrDoc.km > 0 ? Math.round(ocrDoc.km) : veh.kmAttuali,
+      officina: ocrDoc.fornitore || 'Officina (da OCR)',
+      descrizione: ocrDoc.note || 'Intervento officina da fattura OCR',
+      costo: typeof ocrDoc.importo === 'number' ? ocrDoc.importo : 0,
+      stato: 'completato',
+      tipoIntervento: 'ordinaria',
+      note:
+        typeof ocrDoc.iva === 'number'
+          ? `IVA rilevata: ${ocrDoc.iva.toFixed(2)} €`
+          : undefined,
+    };
+    await upsertMaintenanceDoc(mntRec, true);
+    setData((prev) => ({ ...prev, maintenance: [mntRec, ...prev.maintenance] }));
+    return mntRec.id;
+  };
+
+  const handleSubmitOcrDocument = async (
+    ocrDoc: OcrDocumentRecord,
+    approveImmediately: boolean,
+  ) => {
+    if (!user || !canBook) return;
+    const isAdminOrManager = canEdit;
+    try {
+      let linkedRecordId: string | undefined;
+      const finalDoc: OcrDocumentRecord = {
+        ...ocrDoc,
+        ownerId: user.uid,
+        ownerEmail: user.email || undefined,
+        stato: approveImmediately && isAdminOrManager ? 'approved' : 'pending_review',
+        approvedBy: approveImmediately && isAdminOrManager ? user.email || undefined : undefined,
+        approvedAt:
+          approveImmediately && isAdminOrManager ? new Date().toISOString() : undefined,
+      };
+      if (approveImmediately && isAdminOrManager) {
+        linkedRecordId = await applyApprovedOcrSideEffects(finalDoc);
+        if (linkedRecordId) finalDoc.linkedRecordId = linkedRecordId;
+      }
+      await upsertOcrDocumentDoc(finalDoc, user.uid, true);
+      setData((prev) => ({
+        ...prev,
+        ocrDocuments: [finalDoc, ...prev.ocrDocuments],
+      }));
+      if (approveImmediately && isAdminOrManager) {
+        notify(
+          linkedRecordId
+            ? finalDoc.tipoDocumento === 'rifornimento'
+              ? 'Documento OCR confermato e registrato in Rifornimenti.'
+              : 'Fattura OCR confermata e registrata in Tagliandi.'
+            : 'Documento OCR approvato (nessun movimento automatico: verifica veicolo o litri).',
+        );
+      } else {
+        notify('Documento OCR inviato in attesa di conferma Admin.');
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Errore salvataggio documento OCR.');
+    }
+  };
+
+  const handleApproveOcrDocument = async (ocrDoc: OcrDocumentRecord) => {
+    if (!user || !canEdit) return;
+    try {
+      const linkedRecordId = await applyApprovedOcrSideEffects(ocrDoc);
+      const updated: OcrDocumentRecord = {
+        ...ocrDoc,
+        stato: 'approved',
+        linkedRecordId: linkedRecordId ?? ocrDoc.linkedRecordId,
+        approvedBy: user.email || undefined,
+        approvedAt: new Date().toISOString(),
+      };
+      await upsertOcrDocumentDoc(updated, ocrDoc.ownerId, false);
+      setData((prev) => ({
+        ...prev,
+        ocrDocuments: prev.ocrDocuments.map((d) => (d.id === updated.id ? updated : d)),
+      }));
+      notify(
+        linkedRecordId
+          ? updated.tipoDocumento === 'rifornimento'
+            ? 'Scontrino confermato e contabilizzato in Rifornimenti.'
+            : 'Fattura confermata e contabilizzata in Tagliandi.'
+          : 'Documento OCR approvato.',
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Errore approvazione documento OCR.');
+    }
+  };
+
+  const handleRejectOcrDocument = async (ocrDoc: OcrDocumentRecord) => {
+    if (!canEdit) return;
+    try {
+      const updated: OcrDocumentRecord = {
+        ...ocrDoc,
+        stato: 'rejected',
+      };
+      await upsertOcrDocumentDoc(updated, ocrDoc.ownerId, false);
+      setData((prev) => ({
+        ...prev,
+        ocrDocuments: prev.ocrDocuments.map((d) => (d.id === updated.id ? updated : d)),
+      }));
+      notify('Documento OCR scartato.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Errore aggiornamento documento OCR.');
+    }
+  };
+
+  const handleDeleteOcrDocument = async (id: string) => {
+    if (!canEdit) return;
+    try {
+      await deleteOcrDocumentDoc(id);
+      setData((prev) => ({
+        ...prev,
+        ocrDocuments: prev.ocrDocuments.filter((d) => d.id !== id),
+      }));
+      notify('Documento OCR eliminato.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Errore eliminazione documento OCR.');
+    }
+  };
+
+  const openRulesAssistant = (vehicleId?: string | null) => {
+    setRulesVehicleId(vehicleId || null);
+    setRulesDrawerOpen(true);
+  };
+
   if (!authReady) {
     return (
       <div className="min-h-screen bg-[#f6f7f9] flex items-center justify-center p-6">
@@ -794,8 +1019,8 @@ export default function App() {
               ancora autorizzato ad accedere a FLITCO oppure è stato disabilitato.
             </p>
             <p className="text-xs text-[#667085]">
-              Richiedi l’abilitazione (Base, Prenotazioni o Gestione) all’account amministratore{' '}
-              <span className="font-mono text-[#0c1e35]">CED ({ADMIN_EMAIL})</span>.
+              Richiedi l’abilitazione (Base, Prenotazioni o Gestione) a un amministratore{' '}
+              <span className="font-mono text-[#0c1e35]">{ADMIN_EMAILS.join(' / ')}</span>.
             </p>
           </div>
           <button
@@ -849,6 +1074,14 @@ export default function App() {
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
+              onClick={() => openRulesAssistant()}
+              title="Assistente Regole & Sinistri"
+              className="p-2 text-[#b45309] hover:text-[#92400e] hover:bg-[#fffbeb] rounded-lg transition-colors min-w-[40px] min-h-[40px] flex items-center justify-center"
+            >
+              <ShieldAlert className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
               onClick={() => refreshData(accessRole)}
               disabled={loadingData}
               title="Aggiorna prenotazioni"
@@ -896,6 +1129,8 @@ export default function App() {
               onReturn={handleReturn}
               onCancelBooking={handleCancelBooking}
               onReportIncident={handleSaveIncident}
+              onOpenOcr={canBook ? () => setOcrModalOpen(true) : undefined}
+              onOpenRules={openRulesAssistant}
               preselectedVehicleId={preselectedVehicleId}
               openNewTrigger={newBookingTrigger}
               onConsumeTriggers={() => {
@@ -905,6 +1140,24 @@ export default function App() {
             />
           )}
         </main>
+
+        <OcrUploadModal
+          open={ocrModalOpen}
+          onClose={() => setOcrModalOpen(false)}
+          vehicles={data.vehicles}
+          canApprove={canEdit}
+          currentUserId={user.uid}
+          currentUserEmail={user.email}
+          onSubmitDocument={handleSubmitOcrDocument}
+        />
+
+        <RulesAssistantDrawer
+          open={rulesDrawerOpen}
+          onClose={() => setRulesDrawerOpen(false)}
+          vehicles={data.vehicles}
+          operatingSites={data.operatingSites}
+          initialVehicleId={rulesVehicleId}
+        />
 
         {toast ? (
           <div
@@ -974,6 +1227,16 @@ export default function App() {
               className="p-2 text-[#5b6472] hover:text-[#0c1e35] hover:bg-[#f2f4f7] rounded-lg transition-colors"
             >
               <RefreshCw className={`w-4 h-4 ${loadingData ? 'animate-spin' : ''}`} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openRulesAssistant()}
+              title="Assistente Regole & Sinistri"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#92400e] bg-[#fffbeb] hover:bg-[#fef3c7] border border-[#fde68a] rounded-lg transition-colors"
+            >
+              <ShieldAlert className="w-4 h-4" />
+              Regole &amp; Sinistri
             </button>
 
             <button
@@ -1050,11 +1313,24 @@ export default function App() {
               {activeSection === 'veicoli' ? (
                 <VehiclesView
                   vehicles={data.vehicles}
+                  operatingSites={data.operatingSites}
                   canEdit={canEdit}
                   onSaveVehicle={handleSaveVehicle}
+                  onUpdateVehicleSite={handleUpdateVehicleSite}
                   onUpdateAci={handleUpdateAci}
                   onDecommission={handleDecommissionVehicle}
                   onQuickBook={openQuickBookingForVehicle}
+                  onOpenRules={openRulesAssistant}
+                />
+              ) : null}
+
+              {activeSection === 'sedi' ? (
+                <OperatingSitesView
+                  sites={data.operatingSites}
+                  vehicles={data.vehicles}
+                  canEdit={canEdit}
+                  onSaveSite={handleSaveOperatingSite}
+                  onDeleteSite={handleDeleteOperatingSite}
                 />
               ) : null}
 
@@ -1070,6 +1346,8 @@ export default function App() {
                   onReturn={handleReturn}
                   onCancelBooking={handleCancelBooking}
                   onReportIncident={handleSaveIncident}
+                  onOpenOcr={canBook ? () => setOcrModalOpen(true) : undefined}
+                  onOpenRules={openRulesAssistant}
                   preselectedVehicleId={preselectedVehicleId}
                   openNewTrigger={newBookingTrigger}
                   onConsumeTriggers={() => {
@@ -1140,6 +1418,18 @@ export default function App() {
                 />
               ) : null}
 
+              {activeSection === 'ocr' ? (
+                <OcrDocumentsView
+                  documents={data.ocrDocuments}
+                  vehicles={data.vehicles}
+                  canEdit={canEdit}
+                  onOpenUpload={() => setOcrModalOpen(true)}
+                  onApprove={handleApproveOcrDocument}
+                  onReject={handleRejectOcrDocument}
+                  onDelete={handleDeleteOcrDocument}
+                />
+              ) : null}
+
               {activeSection === 'incidenti' ? (
                 <IncidentsView
                   records={data.incidents}
@@ -1187,6 +1477,24 @@ export default function App() {
         open={exportOpen}
         onClose={() => setExportOpen(false)}
         data={data}
+      />
+
+      <OcrUploadModal
+        open={ocrModalOpen}
+        onClose={() => setOcrModalOpen(false)}
+        vehicles={data.vehicles}
+        canApprove={canEdit}
+        currentUserId={user.uid}
+        currentUserEmail={user.email}
+        onSubmitDocument={handleSubmitOcrDocument}
+      />
+
+      <RulesAssistantDrawer
+        open={rulesDrawerOpen}
+        onClose={() => setRulesDrawerOpen(false)}
+        vehicles={data.vehicles}
+        operatingSites={data.operatingSites}
+        initialVehicleId={rulesVehicleId}
       />
 
       {toast ? (

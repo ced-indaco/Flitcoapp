@@ -2,7 +2,7 @@
   "entities": {
     "AppUser": {
       "title": "AppUser",
-      "description": "Utenti autorizzati all'accesso a FLITCO con livello di permessi Base, Gestione o Admin (solo CED).",
+      "description": "Utenti autorizzati all'accesso a FLITCO con livello di permessi Base, Prenotazioni, Gestione o Admin (CED e Raniero Romagnoli).",
       "type": "object",
       "properties": {
         "email": { "type": "string", "maxLength": 160 },
@@ -53,6 +53,7 @@
           "enum": ["disponibile", "prenotato", "in_uso", "manutenzione", "dismesso"]
         },
         "sede": { "type": "string", "maxLength": 100 },
+        "sedeId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "immagineUrl": { "type": "string", "maxLength": 90000 },
         "note": { "type": "string", "maxLength": 1000 },
         "dismissioneData": { "type": "string", "maxLength": 32 },
@@ -325,12 +326,58 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "vehicleId", "data", "km", "litri", "importoTotale", "prezzoAlLitro", "pienoCompleto", "createdAt", "updatedAt"]
+    },
+    "OperatingSite": {
+      "title": "OperatingSite",
+      "description": "Sedi operative aziendali assegnabili ai veicoli della flotta.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nome": { "type": "string", "maxLength": 100 },
+        "indirizzo": { "type": "string", "maxLength": 200 },
+        "citta": { "type": "string", "maxLength": 100 },
+        "paese": { "type": "string", "maxLength": 80 },
+        "referente": { "type": "string", "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 600 },
+        "attiva": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nome", "paese", "attiva", "createdAt", "updatedAt"]
+    },
+    "OcrDocument": {
+      "title": "OcrDocument",
+      "description": "Metadati scontrini rifornimento e fatture officina estratti via OCR con revisione Admin.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerEmail": { "type": "string", "maxLength": 160 },
+        "tipoDocumento": { "type": "string", "enum": ["rifornimento", "officina"] },
+        "stato": { "type": "string", "enum": ["pending_review", "approved", "rejected"] },
+        "data": { "type": "string", "maxLength": 32 },
+        "importo": { "type": "number" },
+        "litri": { "type": "number" },
+        "iva": { "type": "number" },
+        "aliquotaIva": { "type": "number" },
+        "targa": { "type": "string", "maxLength": 20 },
+        "vehicleId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fornitore": { "type": "string", "maxLength": 160 },
+        "km": { "type": "integer" },
+        "note": { "type": "string", "maxLength": 600 },
+        "fotoId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "linkedRecordId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "approvedBy": { "type": "string", "maxLength": 160 },
+        "approvedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "tipoDocumento", "stato", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/app_users/{userEmail}": {
       "schema": { "$ref": "#/entities/AppUser" },
-      "description": "Utenti autorizzati con modalità Base (sola lettura), Prenotazioni (solo sezione Prenotazioni), Gestione (accesso completo alle sezioni) o Admin (solo CED)."
+      "description": "Utenti autorizzati con modalità Base (sola lettura), Prenotazioni (solo sezione Prenotazioni), Gestione (accesso completo alle sezioni) o Admin (CED e Raniero Romagnoli)."
     },
     "/vehicles/{vehicleId}": {
       "schema": { "$ref": "#/entities/Vehicle" },
@@ -367,6 +414,14 @@
     "/fuel_logs/{recordId}": {
       "schema": { "$ref": "#/entities/FuelLog" },
       "description": "Registro rifornimenti e controllo consumi."
+    },
+    "/operating_sites/{siteId}": {
+      "schema": { "$ref": "#/entities/OperatingSite" },
+      "description": "Sedi operative aziendali con paese di riferimento."
+    },
+    "/ocr_documents/{docId}": {
+      "schema": { "$ref": "#/entities/OcrDocument" },
+      "description": "Metadati scontrini e fatture estratti via OCR in attesa di revisione o approvati."
     }
   }
 }

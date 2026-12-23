@@ -25,10 +25,12 @@ import {
   InspectionRecord,
   InsuranceRecord,
   MaintenanceRecord,
+  OcrDocumentRecord,
+  OperatingSite,
   RoadTaxRecord,
   Vehicle,
 } from '../types/fleet';
-import { ADMIN_EMAIL, OperationType, db, handleFirestoreError } from './firebase';
+import { ADMIN_EMAIL, OperationType, db, handleFirestoreError, isAdminEmail } from './firebase';
 
 function clip(value: string | undefined, maxLen: number): string | undefined {
   if (value === undefined) return undefined;
@@ -123,6 +125,7 @@ function serializeVehicle(v: Vehicle, isCreate: boolean): Record<string, unknown
     aciInfo: sanitizeAciInfo(v.aciInfo),
     stato: v.stato,
     sede: clip(v.sede, 100) || 'Sede principale',
+    sedeId: v.sedeId ? sanitizeId(v.sedeId) : undefined,
     immagineUrl: sanitizeImageUrl(v.immagineUrl),
     note: clip(v.note, 1000),
     dismissioneData: clip(v.dismissioneData, 32),
@@ -319,8 +322,8 @@ function serializeIncident(
 
 function serializeAppUser(user: AppUser, isCreate: boolean): Record<string, unknown> {
   const email = normalizeEmail(user.email);
-  const isCed = email === ADMIN_EMAIL;
-  const ruolo: AccessRole = isCed
+  const isProtectedAdmin = isAdminEmail(email);
+  const ruolo: AccessRole = isProtectedAdmin
     ? 'admin'
     : user.ruolo === 'gestione'
       ? 'gestione'
@@ -329,10 +332,16 @@ function serializeAppUser(user: AppUser, isCreate: boolean): Record<string, unkn
         : 'base';
   return cleanObject({
     email,
-    nome: clip(user.nome, 120) || (isCed ? 'CED' : email),
+    nome:
+      clip(user.nome, 120) ||
+      (email === 'r.romagnoli@itco-italia.it'
+        ? 'Raniero Romagnoli'
+        : isProtectedAdmin
+          ? 'CED'
+          : email),
     reparto: clip(user.reparto, 80),
     ruolo,
-    attivo: isCed ? true : Boolean(user.attivo),
+    attivo: isProtectedAdmin ? true : Boolean(user.attivo),
     note: clip(user.note, 500),
     ...(isCreate ? { createdAt: serverTimestamp() } : {}),
     updatedAt: serverTimestamp(),
@@ -365,7 +374,7 @@ export async function resolveUserAccess(
 ): Promise<AccessRole | null> {
   if (!email || !emailVerified) return null;
   const normalized = normalizeEmail(email);
-  if (normalized === ADMIN_EMAIL) {
+  if (isAdminEmail(normalized)) {
     return 'admin';
   }
   try {
@@ -382,33 +391,63 @@ export async function resolveUserAccess(
   }
 }
 
-/** Assicura che la scheda del solo account Admin CED sia presente in /app_users */
-export async function ensureCedAdminDoc(): Promise<void> {
-  const email = ADMIN_EMAIL;
-  const ref = doc(db, 'app_users', email);
-  try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
-      await setDoc(
-        ref,
-        serializeAppUser(
-          {
-            id: email,
-            email,
-            nome: 'CED',
-            reparto: 'IT / Amministrazione',
+const KNOWN_ADMINS: Array<{ email: string; nome: string; reparto: string; note: string }> = [
+  {
+    email: ADMIN_EMAIL,
+    nome: 'CED',
+    reparto: 'IT / Amministrazione',
+    note: 'Account amministratore di FLITCO',
+  },
+  {
+    email: 'r.romagnoli@itco-italia.it',
+    nome: 'Raniero Romagnoli',
+    reparto: 'Direzione / Amministrazione',
+    note: 'Account amministratore di FLITCO',
+  },
+];
+
+/** Assicura in modo idempotente che gli account Admin autorizzati esistano in /app_users con ruolo admin */
+export async function ensureAdminUserDocs(): Promise<void> {
+  for (const admin of KNOWN_ADMINS) {
+    const ref = doc(db, 'app_users', admin.email);
+    try {
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        await setDoc(
+          ref,
+          serializeAppUser(
+            {
+              id: admin.email,
+              email: admin.email,
+              nome: admin.nome,
+              reparto: admin.reparto,
+              ruolo: 'admin',
+              attivo: true,
+              note: admin.note,
+              createdAt: new Date().toISOString(),
+            },
+            true,
+          ),
+        );
+      } else {
+        const raw = snap.data();
+        if (raw.ruolo !== 'admin' || raw.attivo !== true) {
+          await updateDoc(ref, {
             ruolo: 'admin',
             attivo: true,
-            note: 'Account amministratore unico di FLITCO',
-            createdAt: new Date().toISOString(),
-          },
-          true,
-        ),
-      );
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `app_users/${admin.email}`);
     }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `app_users/${email}`);
   }
+}
+
+/** Alias retrocompatibile */
+export async function ensureCedAdminDoc(): Promise<void> {
+  return ensureAdminUserDocs();
 }
 
 export async function listAppUsers(): Promise<AppUser[]> {
@@ -417,21 +456,21 @@ export async function listAppUsers(): Promise<AppUser[]> {
     return snap.docs.map((d) => {
       const raw = d.data();
       const email = normalizeEmail((raw.email as string) || d.id);
-      const ruolo: AccessRole =
-        email === ADMIN_EMAIL
-          ? 'admin'
-          : raw.ruolo === 'gestione'
-            ? 'gestione'
-            : raw.ruolo === 'prenotazioni'
-              ? 'prenotazioni'
-              : 'base';
+      const isProtectedAdmin = isAdminEmail(email);
+      const ruolo: AccessRole = isProtectedAdmin
+        ? 'admin'
+        : raw.ruolo === 'gestione'
+          ? 'gestione'
+          : raw.ruolo === 'prenotazioni'
+            ? 'prenotazioni'
+            : 'base';
       return {
         id: email,
         email,
         nome: (raw.nome as string) || email,
         reparto: (raw.reparto as string) || undefined,
         ruolo,
-        attivo: email === ADMIN_EMAIL ? true : raw.attivo === true,
+        attivo: isProtectedAdmin ? true : raw.attivo === true,
         note: (raw.note as string) || undefined,
         createdAt: tsToString(raw.createdAt),
       };
@@ -458,8 +497,8 @@ export async function upsertAppUserDoc(user: AppUser, isCreate: boolean): Promis
 
 export async function deleteAppUserDoc(email: string): Promise<void> {
   const normalized = normalizeEmail(email);
-  if (normalized === ADMIN_EMAIL) {
-    throw new Error('L’account Admin CED non può essere eliminato.');
+  if (isAdminEmail(normalized)) {
+    throw new Error('Gli account Admin protetti non possono essere eliminati.');
   }
   try {
     await deleteDoc(doc(db, 'app_users', normalized));
@@ -474,18 +513,31 @@ export async function deleteAppUserDoc(email: string): Promise<void> {
  */
 export async function loadAllFleetData(): Promise<FleetData> {
   try {
-    const [vehSnap, drvSnap, bkgSnap, mntSnap, revSnap, insSnap, incSnap, taxSnap, fuelSnap] =
-      await Promise.all([
-        getDocs(query(collection(db, 'vehicles'), limit(200))),
-        getDocs(query(collection(db, 'drivers'), limit(300))),
-        getDocs(query(collection(db, 'bookings'), limit(400))),
-        getDocs(query(collection(db, 'maintenance'), limit(300))),
-        getDocs(query(collection(db, 'inspections'), limit(200))),
-        getDocs(query(collection(db, 'insurances'), limit(200))),
-        getDocs(query(collection(db, 'incidents'), limit(300))),
-        getDocs(query(collection(db, 'road_taxes'), limit(200))),
-        getDocs(query(collection(db, 'fuel_logs'), limit(400))),
-      ]);
+    const [
+      vehSnap,
+      drvSnap,
+      bkgSnap,
+      mntSnap,
+      revSnap,
+      insSnap,
+      incSnap,
+      taxSnap,
+      fuelSnap,
+      siteSnap,
+      ocrSnap,
+    ] = await Promise.all([
+      getDocs(query(collection(db, 'vehicles'), limit(200))),
+      getDocs(query(collection(db, 'drivers'), limit(300))),
+      getDocs(query(collection(db, 'bookings'), limit(400))),
+      getDocs(query(collection(db, 'maintenance'), limit(300))),
+      getDocs(query(collection(db, 'inspections'), limit(200))),
+      getDocs(query(collection(db, 'insurances'), limit(200))),
+      getDocs(query(collection(db, 'incidents'), limit(300))),
+      getDocs(query(collection(db, 'road_taxes'), limit(200))),
+      getDocs(query(collection(db, 'fuel_logs'), limit(400))),
+      getDocs(query(collection(db, 'operating_sites'), limit(100))),
+      getDocs(query(collection(db, 'ocr_documents'), limit(300))),
+    ]);
 
     return {
       vehicles: vehSnap.docs.map((d) => {
@@ -543,6 +595,26 @@ export async function loadAllFleetData(): Promise<FleetData> {
         ...(d.data() as Omit<FuelLogRecord, 'id'>),
         id: d.id,
       })),
+      operatingSites: siteSnap.docs.map((d) => {
+        const raw = d.data();
+        return {
+          ...(raw as Omit<OperatingSite, 'id' | 'createdAt' | 'updatedAt'>),
+          id: d.id,
+          attiva: raw.attiva !== false,
+          paese: (raw.paese as string) || 'Italia',
+          createdAt: tsToString(raw.createdAt),
+          updatedAt: raw.updatedAt ? tsToString(raw.updatedAt) : undefined,
+        };
+      }),
+      ocrDocuments: ocrSnap.docs.map((d) => {
+        const raw = d.data();
+        return {
+          ...(raw as Omit<OcrDocumentRecord, 'id' | 'createdAt' | 'updatedAt'>),
+          id: d.id,
+          createdAt: tsToString(raw.createdAt),
+          updatedAt: raw.updatedAt ? tsToString(raw.updatedAt) : undefined,
+        };
+      }),
     };
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'fleet');
@@ -555,10 +627,11 @@ export async function loadAllFleetData(): Promise<FleetData> {
  */
 export async function loadBookingOnlyData(): Promise<FleetData> {
   try {
-    const [vehSnap, drvSnap, bkgSnap] = await Promise.all([
+    const [vehSnap, drvSnap, bkgSnap, siteSnap] = await Promise.all([
       getDocs(query(collection(db, 'vehicles'), limit(200))),
       getDocs(query(collection(db, 'drivers'), limit(300))),
       getDocs(query(collection(db, 'bookings'), limit(400))),
+      getDocs(query(collection(db, 'operating_sites'), limit(100))),
     ]);
 
     return {
@@ -595,6 +668,18 @@ export async function loadBookingOnlyData(): Promise<FleetData> {
       incidents: [],
       roadTaxes: [],
       fuelLogs: [],
+      operatingSites: siteSnap.docs.map((d) => {
+        const raw = d.data();
+        return {
+          ...(raw as Omit<OperatingSite, 'id' | 'createdAt' | 'updatedAt'>),
+          id: d.id,
+          attiva: raw.attiva !== false,
+          paese: (raw.paese as string) || 'Italia',
+          createdAt: tsToString(raw.createdAt),
+          updatedAt: raw.updatedAt ? tsToString(raw.updatedAt) : undefined,
+        };
+      }),
+      ocrDocuments: [],
     };
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'bookings_scope');
@@ -1101,5 +1186,143 @@ export async function setVehicleWorkshopStatus(
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `vehicles/${id}`);
+  }
+}
+
+// Operating Sites (Sedi operative)
+function serializeOperatingSite(s: OperatingSite, isCreate: boolean): Record<string, unknown> {
+  return cleanObject({
+    id: sanitizeId(s.id),
+    nome: clip(s.nome, 100) || 'Sede operativa',
+    indirizzo: clip(s.indirizzo, 200),
+    citta: clip(s.citta, 100),
+    paese: clip(s.paese, 80) || 'Italia',
+    referente: clip(s.referente, 120),
+    note: clip(s.note, 600),
+    attiva: Boolean(s.attiva),
+    ...(isCreate ? { createdAt: serverTimestamp() } : {}),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function upsertOperatingSiteDoc(s: OperatingSite, isCreate: boolean): Promise<void> {
+  const id = sanitizeId(s.id);
+  try {
+    if (isCreate) {
+      await setDoc(doc(db, 'operating_sites', id), serializeOperatingSite(s, true));
+    } else {
+      await updateDoc(doc(db, 'operating_sites', id), serializeOperatingSite(s, false));
+    }
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      isCreate ? OperationType.CREATE : OperationType.UPDATE,
+      `operating_sites/${id}`,
+    );
+  }
+}
+
+export async function deleteOperatingSiteDoc(id: string): Promise<void> {
+  const cleanId = sanitizeId(id);
+  try {
+    await deleteDoc(doc(db, 'operating_sites', cleanId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `operating_sites/${cleanId}`);
+  }
+}
+
+export async function updateVehicleSiteDoc(
+  vehicleId: string,
+  sedeNome: string,
+  sedeId?: string,
+): Promise<void> {
+  const id = sanitizeId(vehicleId);
+  try {
+    await updateDoc(
+      doc(db, 'vehicles', id),
+      cleanObject({
+        sede: clip(sedeNome, 100) || 'Sede operativa',
+        sedeId: sedeId ? sanitizeId(sedeId) : undefined,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `vehicles/${id}`);
+  }
+}
+
+// OCR Documents (Scontrini e fatture officina)
+function serializeOcrDocument(
+  r: OcrDocumentRecord,
+  ownerId: string,
+  isCreate: boolean,
+): Record<string, unknown> {
+  return cleanObject({
+    ownerId: sanitizeId(ownerId),
+    ownerEmail: clip(r.ownerEmail, 160),
+    tipoDocumento: r.tipoDocumento === 'officina' ? 'officina' : 'rifornimento',
+    stato:
+      r.stato === 'approved' || r.stato === 'rejected' ? r.stato : 'pending_review',
+    data: r.data ? clip(r.data, 32) : undefined,
+    importo:
+      typeof r.importo === 'number' && Number.isFinite(r.importo)
+        ? Math.max(0, Math.min(200000, r.importo))
+        : undefined,
+    litri:
+      typeof r.litri === 'number' && Number.isFinite(r.litri)
+        ? Math.max(0, Math.min(2000, r.litri))
+        : undefined,
+    iva:
+      typeof r.iva === 'number' && Number.isFinite(r.iva)
+        ? Math.max(0, Math.min(100000, r.iva))
+        : undefined,
+    aliquotaIva:
+      typeof r.aliquotaIva === 'number' && Number.isFinite(r.aliquotaIva)
+        ? Math.max(0, Math.min(100, r.aliquotaIva))
+        : undefined,
+    targa: r.targa ? clip(r.targa.toUpperCase(), 20) : undefined,
+    vehicleId: r.vehicleId ? sanitizeId(r.vehicleId) : undefined,
+    fornitore: r.fornitore ? clip(r.fornitore, 160) : undefined,
+    km:
+      typeof r.km === 'number' && Number.isFinite(r.km)
+        ? Math.round(Math.max(0, Math.min(2000000, r.km)))
+        : undefined,
+    note: r.note ? clip(r.note, 600) : undefined,
+    fotoId: r.fotoId ? sanitizeId(r.fotoId) : undefined,
+    linkedRecordId: r.linkedRecordId ? sanitizeId(r.linkedRecordId) : undefined,
+    approvedBy: r.approvedBy ? clip(r.approvedBy, 160) : undefined,
+    approvedAt: r.approvedAt ? clip(r.approvedAt, 64) : undefined,
+    ...(isCreate ? { createdAt: serverTimestamp() } : {}),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function upsertOcrDocumentDoc(
+  r: OcrDocumentRecord,
+  ownerId: string,
+  isCreate: boolean,
+): Promise<void> {
+  const id = sanitizeId(r.id);
+  try {
+    if (isCreate) {
+      await setDoc(doc(db, 'ocr_documents', id), serializeOcrDocument(r, ownerId, true));
+    } else {
+      await updateDoc(doc(db, 'ocr_documents', id), serializeOcrDocument(r, ownerId, false));
+    }
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      isCreate ? OperationType.CREATE : OperationType.UPDATE,
+      `ocr_documents/${id}`,
+    );
+  }
+}
+
+export async function deleteOcrDocumentDoc(id: string): Promise<void> {
+  const cleanId = sanitizeId(id);
+  try {
+    await deleteDoc(doc(db, 'ocr_documents', cleanId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `ocr_documents/${cleanId}`);
   }
 }
