@@ -1,14 +1,18 @@
 import React, { useMemo, useState } from 'react';
 import { Camera, FileText, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
+  Booking,
   Driver,
   IncidentCategory,
   IncidentRecord,
+  IncidentReportRecord,
   IncidentSeverity,
   IncidentStatus,
   IncidentType,
+  OperatingSite,
   Vehicle,
 } from '../../types/fleet';
+import { IncidentReportsView } from './IncidentReportsView';
 import { FAULT_SHEET_PDF_URL } from '../../data/flitcoFleet';
 import { createId, formatDate, formatEuro, todayISO } from '../../lib/format';
 import {
@@ -53,23 +57,44 @@ const STATUS_META: Record<IncidentStatus, { label: string; tone: 'ok' | 'warn' |
 
 export function IncidentsView({
   records,
+  incidentReports = [],
   vehicles,
   drivers,
+  bookings = [],
+  operatingSites = [],
   canEdit,
+  isAdmin = false,
+  ownerId = '',
+  userEmail,
   onSave,
   onDelete,
+  onSaveReport,
+  onOpenRules,
+  onUnlockVehicle,
   openNewTrigger,
   onConsumeNewTrigger,
 }: {
   records: IncidentRecord[];
+  incidentReports?: IncidentReportRecord[];
   vehicles: Vehicle[];
   drivers: Driver[];
+  bookings?: Booking[];
+  operatingSites?: OperatingSite[];
   canEdit: boolean;
+  isAdmin?: boolean;
+  ownerId?: string;
+  userEmail?: string | null;
   onSave: (record: IncidentRecord) => void;
   onDelete: (id: string) => void;
+  onSaveReport?: (report: IncidentReportRecord, isCreate: boolean) => Promise<void> | void;
+  onOpenRules?: (vehicleId?: string) => void;
+  onUnlockVehicle?: (vehicle: Vehicle, reason: string) => Promise<void> | void;
   openNewTrigger?: boolean;
   onConsumeNewTrigger?: () => void;
 }) {
+  const [sectionTab, setSectionTab] = useState<'strutturate' | 'legacy'>(
+    onSaveReport ? 'strutturate' : 'legacy',
+  );
   const [statusFilter, setStatusFilter] = useState<'tutti' | IncidentStatus>('tutti');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<IncidentRecord | null>(null);
@@ -122,7 +147,7 @@ export function IncidentsView({
             <FileText className="w-4 h-4" />
             Scheda difetti PDF
           </a>
-          {canEdit ? (
+          {canEdit && sectionTab === 'legacy' ? (
             <button
               type="button"
               onClick={() => {
@@ -138,6 +163,46 @@ export function IncidentsView({
         </div>
       </div>
 
+      {onSaveReport ? (
+        <div className="inline-flex items-center p-1 bg-[#eceff3] rounded-lg">
+          <button
+            type="button"
+            onClick={() => setSectionTab('strutturate')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              sectionTab === 'strutturate' ? 'bg-white text-[#111827] shadow-sm' : 'text-[#5b6472]'
+            }`}
+          >
+            Segnalazioni strutturate ({incidentReports.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSectionTab('legacy')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              sectionTab === 'legacy' ? 'bg-white text-[#111827] shadow-sm' : 'text-[#5b6472]'
+            }`}
+          >
+            Storico incidenti ({records.length})
+          </button>
+        </div>
+      ) : null}
+
+      {onSaveReport && sectionTab === 'strutturate' ? (
+        <IncidentReportsView
+          reports={incidentReports}
+          vehicles={vehicles}
+          drivers={drivers}
+          bookings={bookings}
+          operatingSites={operatingSites}
+          canManage={canEdit}
+          isAdmin={isAdmin}
+          ownerId={ownerId}
+          userEmail={userEmail}
+          onSaveReport={onSaveReport}
+          onOpenRules={onOpenRules}
+          onUnlockVehicle={onUnlockVehicle}
+        />
+      ) : (
+      <>
       <div className="inline-flex items-center p-1 bg-[#eceff3] rounded-lg">
         {(['tutti', 'aperta', 'in_gestione', 'chiusa'] as const).map((st) => (
           <button
@@ -275,6 +340,8 @@ export function IncidentsView({
             </table>
           </div>
         </div>
+      )}
+      </>
       )}
 
       {/* Detail + photo modal */}

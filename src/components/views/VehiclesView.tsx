@@ -8,12 +8,14 @@ import {
   FileText,
   LayoutGrid,
   List,
+  Lock,
   Pencil,
   Plus,
   RefreshCw,
   Search,
   ShieldAlert,
   Trash2,
+  Unlock,
 } from 'lucide-react';
 import {
   AciCostInfo,
@@ -84,6 +86,7 @@ export function VehiclesView({
   onDecommission,
   onQuickBook,
   onOpenRules,
+  onUnlockVehicle,
   openNewTrigger,
   onConsumeNewTrigger,
 }: {
@@ -96,6 +99,7 @@ export function VehiclesView({
   onDecommission: (vehicleId: string, data: string, motivo: string) => void;
   onQuickBook: (vehicleId: string) => void;
   onOpenRules?: (vehicleId: string) => void;
+  onUnlockVehicle?: (vehicle: Vehicle, reason: string) => Promise<void> | void;
   openNewTrigger?: boolean;
   onConsumeNewTrigger?: () => void;
 }) {
@@ -111,6 +115,9 @@ export function VehiclesView({
   const [decommTarget, setDecommTarget] = useState<Vehicle | null>(null);
   const [decommDate, setDecommDate] = useState(todayISO());
   const [decommReason, setDecommReason] = useState('Fine leasing / dismissione programmata');
+  const [unlockTarget, setUnlockTarget] = useState<Vehicle | null>(null);
+  const [unlockReason, setUnlockReason] = useState('');
+  const [unlocking, setUnlocking] = useState(false);
 
   const [batchLoading, setBatchLoading] = useState(false);
   const [batchMessage, setBatchMessage] = useState<{ text: string; tone: 'ok' | 'danger' } | null>(null);
@@ -494,6 +501,12 @@ export function VehiclesView({
                       </td>
                       <td className="py-3 px-4">
                         <StatusText label={st.label} tone={st.tone} />
+                        {v.safetyLock?.active ? (
+                          <span className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#b91c1c]">
+                            <Lock className="w-3 h-3" />
+                            Blocco sicurezza
+                          </span>
+                        ) : null}
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
@@ -526,7 +539,21 @@ export function VehiclesView({
                               <FileText className="w-4 h-4" />
                             </a>
                           ) : null}
-                          {canEdit && v.stato === 'disponibile' ? (
+                          {canEdit && v.safetyLock?.active && onUnlockVehicle ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setUnlockTarget(v);
+                                setUnlockReason('');
+                              }}
+                              title="Sblocca sicurezza veicolo"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#b91c1c] bg-[#fef2f2] hover:bg-[#fee2e2] rounded-md transition-colors"
+                            >
+                              <Unlock className="w-3.5 h-3.5" />
+                              Sblocca
+                            </button>
+                          ) : null}
+                          {canEdit && v.stato === 'disponibile' && !v.safetyLock?.active ? (
                             <button
                               type="button"
                               onClick={() => onQuickBook(v.id)}
@@ -616,7 +643,15 @@ export function VehiclesView({
                           {v.allestimento || v.categoria} · {v.anno} · {v.alimentazione}
                         </p>
                       </div>
-                      <StatusText label={st.label} tone={st.tone} />
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <StatusText label={st.label} tone={st.tone} />
+                        {v.safetyLock?.active ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#b91c1c]">
+                            <Lock className="w-3 h-3" />
+                            Blocco sicurezza
+                          </span>
+                        ) : null}
+                      </div>
                     </div>
                     <div className="grid grid-cols-3 gap-3 mt-4 pt-3 border-t border-[#e4e7ec] text-xs">
                       <div>
@@ -666,7 +701,19 @@ export function VehiclesView({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#e4e7ec]">
-                    {canEdit && v.stato === 'disponibile' ? (
+                    {canEdit && v.safetyLock?.active && onUnlockVehicle ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUnlockTarget(v);
+                          setUnlockReason('');
+                        }}
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#b91c1c] hover:bg-[#991b1b] rounded-lg flex-1"
+                      >
+                        <Unlock className="w-3.5 h-3.5" />
+                        Sblocca sicurezza
+                      </button>
+                    ) : canEdit && v.stato === 'disponibile' && !v.safetyLock?.active ? (
                       <button
                         type="button"
                         onClick={() => onQuickBook(v.id)}
@@ -778,6 +825,33 @@ export function VehiclesView({
       >
         {detailTarget ? (
           <div className="space-y-4 text-sm">
+            {detailTarget.safetyLock?.active ? (
+              <div className="p-4 rounded-xl bg-[#fef2f2] border border-[#fecaca] flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 text-sm text-[#991b1b]">
+                  <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold">Veicolo in blocco sicurezza</p>
+                    <p className="text-xs mt-0.5">{detailTarget.safetyLock.reason}</p>
+                    <p className="text-[11px] opacity-80 mt-1">
+                      Bloccato il {formatDateTime(detailTarget.safetyLock.lockedAt)} da {detailTarget.safetyLock.lockedBy}
+                    </p>
+                  </div>
+                </div>
+                {canEdit && onUnlockVehicle ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUnlockTarget(detailTarget);
+                      setUnlockReason('');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#b91c1c] hover:bg-[#991b1b] rounded-lg"
+                  >
+                    <Unlock className="w-3.5 h-3.5" />
+                    Sblocca veicolo
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
             {detailTarget.immagineUrl ? (
               <div className="rounded-xl overflow-hidden border border-[#e4e7ec] bg-[#eef0f4] aspect-[16/9] max-h-60 w-full flex items-center justify-center">
                 <img
@@ -966,6 +1040,67 @@ export function VehiclesView({
           </Field>
         </div>
       </Modal>
+
+      {/* Safety lock unlock modal (admin/gestione only) */}
+      <Modal
+        open={Boolean(unlockTarget)}
+        onClose={() => setUnlockTarget(null)}
+        title="Sblocca sicurezza veicolo"
+        subtitle={
+          unlockTarget
+            ? `${unlockTarget.targa} · ${unlockTarget.marca} ${unlockTarget.modello}`
+            : undefined
+        }
+        size="sm"
+        footer={
+          <>
+            <button type="button" onClick={() => setUnlockTarget(null)} className={btnSecondaryClass}>
+              Annulla
+            </button>
+            <button
+              type="button"
+              disabled={!unlockReason.trim() || unlocking}
+              onClick={async () => {
+                if (!unlockTarget || !onUnlockVehicle || !unlockReason.trim()) return;
+                setUnlocking(true);
+                try {
+                  await onUnlockVehicle(unlockTarget, unlockReason.trim());
+                  if (detailTarget?.id === unlockTarget.id) {
+                    setDetailTarget(null);
+                  }
+                  setUnlockTarget(null);
+                  setUnlockReason('');
+                } finally {
+                  setUnlocking(false);
+                }
+              }}
+              className={btnPrimaryClass}
+            >
+              {unlocking ? 'Sblocco...' : 'Conferma sblocco'}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-sm">
+          <p className="text-[#475467]">
+            Lo sblocco riabilita il veicolo alle prenotazioni e registra l’operazione con motivazione obbligatoria.
+          </p>
+          {unlockTarget?.safetyLock?.reason ? (
+            <p className="text-xs text-[#991b1b] bg-[#fef2f2] border border-[#fecaca] p-2.5 rounded-lg">
+              Motivo blocco: {unlockTarget.safetyLock.reason}
+            </p>
+          ) : null}
+          <Field label="Motivazione sblocco" required>
+            <textarea
+              rows={3}
+              value={unlockReason}
+              onChange={(e) => setUnlockReason(e.target.value)}
+              placeholder="es. Riparazione completata e verifica tecnica superata"
+              className={inputClass}
+            />
+          </Field>
+        </div>
+      </Modal>
     </div>
   );
 }
@@ -1133,6 +1268,7 @@ function VehicleFormModal({
       sedeId: sedeId || undefined,
       immagineUrl: trimmedImg,
       note: note.trim() || undefined,
+      safetyLock: initial?.safetyLock,
       createdAt: initial?.createdAt || todayISO(),
     });
   };

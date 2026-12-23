@@ -16,18 +16,25 @@ import {
   AciCostInfo,
   AppUser,
   Booking,
+  BookingNotification,
+  BookingPolicy,
+  BookingWaitlistEntry,
   ChecklistItem,
   Driver,
   FleetData,
   FuelLevel,
   FuelLogRecord,
+  HandoverRecord,
   IncidentRecord,
+  IncidentReportRecord,
   InspectionRecord,
   InsuranceRecord,
   MaintenanceRecord,
+  MediaRef,
   OcrDocumentRecord,
   OperatingSite,
   RoadTaxRecord,
+  SafetyLock,
   Vehicle,
 } from '../types/fleet';
 import { ADMIN_EMAIL, OperationType, db, handleFirestoreError, isAdminEmail } from './firebase';
@@ -130,8 +137,23 @@ function serializeVehicle(v: Vehicle, isCreate: boolean): Record<string, unknown
     note: clip(v.note, 1000),
     dismissioneData: clip(v.dismissioneData, 32),
     dismissioneMotivo: clip(v.dismissioneMotivo, 400),
+    safetyLock: sanitizeSafetyLock(v.safetyLock),
     ...(isCreate ? { createdAt: serverTimestamp() } : {}),
     updatedAt: serverTimestamp(),
+  });
+}
+
+function sanitizeSafetyLock(lock?: SafetyLock): Record<string, unknown> | undefined {
+  if (!lock) return undefined;
+  return cleanObject({
+    active: Boolean(lock.active),
+    reason: clip(lock.reason, 300) || 'Blocco sicurezza',
+    incidentReportId: lock.incidentReportId ? sanitizeId(lock.incidentReportId) : undefined,
+    lockedAt: clip(lock.lockedAt, 64) || new Date().toISOString(),
+    lockedBy: clip(lock.lockedBy, 160) || 'system',
+    unlockedAt: clip(lock.unlockedAt, 64),
+    unlockedBy: clip(lock.unlockedBy, 160),
+    unlockReason: clip(lock.unlockReason, 300),
   });
 }
 
@@ -184,6 +206,18 @@ function serializeBooking(b: Booking, ownerId: string, isCreate: boolean): Recor
     checklistConsegna: sanitizeChecklist(b.checklistConsegna),
     fotoConsegnaIds: (b.fotoConsegnaIds || []).slice(0, 12).map(sanitizeId),
     segnalazioneTesto: clip(b.segnalazioneTesto, 1000),
+    ricorrenzaId: b.ricorrenzaId ? sanitizeId(b.ricorrenzaId) : undefined,
+    creataDaEmail: clip(b.creataDaEmail?.toLowerCase(), 160),
+    perContoDi: clip(b.perContoDi, 160),
+    approvatoDa: clip(b.approvatoDa?.toLowerCase(), 160),
+    approvatoIl: clip(b.approvatoIl, 64),
+    motivoApprovazione: clip(b.motivoApprovazione, 300),
+    conflittoSicurezza: b.conflittoSicurezza,
+    motivoConflitto: clip(b.motivoConflitto, 300),
+    passeggeri:
+      typeof b.passeggeri === 'number' && Number.isFinite(b.passeggeri)
+        ? Math.round(Math.max(1, Math.min(9, b.passeggeri)))
+        : undefined,
     ...(isCreate ? { createdAt: serverTimestamp() } : {}),
     updatedAt: serverTimestamp(),
   });
@@ -1326,3 +1360,354 @@ export async function deleteOcrDocumentDoc(id: string): Promise<void> {
     handleFirestoreError(err, OperationType.DELETE, `ocr_documents/${cleanId}`);
   }
 }
+
+// =========================================================================
+// Estensioni incrementali: Handovers, Incident Reports, Waitlist, Notifiche, Policy
+// =========================================================================
+
+function sanitizeMediaRefs(refs?: MediaRef[]): Record<string, unknown>[] {
+  if (!Array.isArray(refs)) return [];
+  return refs.slice(0, 12).map((m) =>
+    cleanObject({
+      id: sanitizeId(m.id || 'med'),
+      storagePath: clip(m.storagePath, 300) || 'local/unknown',
+      downloadUrl: m.downloadUrl && /^https?:\/\//.test(m.downloadUrl) ? clip(m.downloadUrl, 800) : undefined,
+      fileName: clip(m.fileName, 120) || 'foto.jpg',
+      mimeType: clip(m.mimeType, 60) || 'image/jpeg',
+      sizeBytes: typeof m.sizeBytes === 'number' && Number.isFinite(m.sizeBytes) ? Math.round(Math.max(0, m.sizeBytes)) : undefined,
+      uploadedAt: clip(m.uploadedAt, 64) || new Date().toISOString(),
+      localOnly: Boolean(m.localOnly),
+    }),
+  );
+}
+
+export async function loadExtendedBookingData(isFullUser: boolean): Promise<{
+  handovers: HandoverRecord[];
+  incidentReports: IncidentReportRecord[];
+  waitlist: BookingWaitlistEntry[];
+  notifications: BookingNotification[];
+  policy: BookingPolicy;
+}> {
+  const defaultPolicy: BookingPolicy = {
+    id: 'default',
+    mode: 'auto',
+    maxAutoDurationHours: 48,
+    requireApprovalForCategories: [],
+    requireApprovalOnConflict: true,
+  };
+
+  try {
+    const [hSnap, wSnap, nSnap, pSnap, irSnap] = await Promise.all([
+      getDocs(query(collection(db, 'handovers'), limit(400))).catch(() => null),
+      getDocs(query(collection(db, 'booking_waitlist'), limit(200))).catch(() => null),
+      getDocs(query(collection(db, 'booking_notifications'), limit(200))).catch(() => null),
+      getDoc(doc(db, 'booking_policies', 'default')).catch(() => null),
+      isFullUser
+        ? getDocs(query(collection(db, 'incident_reports'), limit(300))).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    const handovers: HandoverRecord[] = hSnap
+      ? hSnap.docs.map((d) => {
+          const raw = d.data();
+          return {
+            ...(raw as Omit<HandoverRecord, 'id' | 'createdAt' | 'mediaRefs'>),
+            id: d.id,
+            mediaRefs: Array.isArray(raw.mediaRefs) ? (raw.mediaRefs as MediaRef[]) : [],
+            createdAt: tsToString(raw.createdAt),
+          };
+        })
+      : [];
+
+    const incidentReports: IncidentReportRecord[] = irSnap
+      ? irSnap.docs.map((d) => {
+          const raw = d.data();
+          return {
+            ...(raw as Omit<IncidentReportRecord, 'id' | 'createdAt' | 'updatedAt' | 'allegatiRefs' | 'workflowHistory'>),
+            id: d.id,
+            allegatiRefs: Array.isArray(raw.allegatiRefs) ? (raw.allegatiRefs as MediaRef[]) : [],
+            workflowHistory: Array.isArray(raw.workflowHistory) ? raw.workflowHistory : [],
+            createdAt: tsToString(raw.createdAt),
+            updatedAt: raw.updatedAt ? tsToString(raw.updatedAt) : undefined,
+          };
+        })
+      : [];
+
+    const waitlist: BookingWaitlistEntry[] = wSnap
+      ? wSnap.docs.map((d) => {
+          const raw = d.data();
+          return {
+            ...(raw as Omit<BookingWaitlistEntry, 'id' | 'createdAt'>),
+            id: d.id,
+            createdAt: tsToString(raw.createdAt),
+          };
+        })
+      : [];
+
+    const notifications: BookingNotification[] = nSnap
+      ? nSnap.docs.map((d) => {
+          const raw = d.data();
+          return {
+            ...(raw as Omit<BookingNotification, 'id' | 'createdAt'>),
+            id: d.id,
+            read: raw.read === true,
+            createdAt: tsToString(raw.createdAt),
+          };
+        })
+      : [];
+
+    const policy: BookingPolicy =
+      pSnap && pSnap.exists()
+        ? {
+            id: 'default',
+            mode: pSnap.data().mode === 'manual' ? 'manual' : 'auto',
+            maxAutoDurationHours: Number(pSnap.data().maxAutoDurationHours) || 48,
+            requireApprovalForCategories: Array.isArray(pSnap.data().requireApprovalForCategories)
+              ? pSnap.data().requireApprovalForCategories
+              : [],
+            requireApprovalOnConflict: pSnap.data().requireApprovalOnConflict !== false,
+            updatedAt: pSnap.data().updatedAt ? tsToString(pSnap.data().updatedAt) : undefined,
+            updatedBy: pSnap.data().updatedBy as string | undefined,
+          }
+        : defaultPolicy;
+
+    return { handovers, incidentReports, waitlist, notifications, policy };
+  } catch {
+    return {
+      handovers: [],
+      incidentReports: [],
+      waitlist: [],
+      notifications: [],
+      policy: defaultPolicy,
+    };
+  }
+}
+
+export async function createHandoverImmutableDoc(h: HandoverRecord, ownerId: string): Promise<void> {
+  const id = sanitizeId(h.id);
+  try {
+    await setDoc(
+      doc(db, 'handovers', id),
+      cleanObject({
+        bookingId: sanitizeId(h.bookingId),
+        vehicleId: sanitizeId(h.vehicleId),
+        driverId: sanitizeId(h.driverId),
+        ownerId: sanitizeId(ownerId),
+        driverNome: clip(h.driverNome, 140) || 'Conducente',
+        fase: h.fase === 'consegna' ? 'consegna' : 'ritiro',
+        timestamp: clip(h.timestamp, 64) || new Date().toISOString(),
+        km: Math.round(Math.max(0, Math.min(2000000, Number(h.km) || 0))),
+        livelloEnergiaTipo: h.livelloEnergiaTipo === 'batteria' ? 'batteria' : 'carburante',
+        livelloPercentuale: Math.round(Math.max(0, Math.min(100, Number(h.livelloPercentuale) || 0))),
+        confermaIdentita: Boolean(h.confermaIdentita),
+        checklist: sanitizeChecklist(h.checklist),
+        danniNote: clip(h.danniNote, 1000),
+        anomalieNote: clip(h.anomalieNote, 1000),
+        mediaRefs: sanitizeMediaRefs(h.mediaRefs),
+        confermato: Boolean(h.confermato),
+        createdAt: serverTimestamp(),
+      }),
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `handovers/${id}`);
+  }
+}
+
+export async function linkHandoverRecordDoc(
+  handoverId: string,
+  links: { linkedFuelLogId?: string; linkedMaintenanceId?: string },
+): Promise<void> {
+  const id = sanitizeId(handoverId);
+  try {
+    await updateDoc(
+      doc(db, 'handovers', id),
+      cleanObject({
+        linkedFuelLogId: links.linkedFuelLogId ? sanitizeId(links.linkedFuelLogId) : undefined,
+        linkedMaintenanceId: links.linkedMaintenanceId ? sanitizeId(links.linkedMaintenanceId) : undefined,
+      }),
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `handovers/${id}`);
+  }
+}
+
+export async function upsertIncidentReportDoc(
+  r: IncidentReportRecord,
+  ownerId: string,
+  isCreate: boolean,
+): Promise<void> {
+  const id = sanitizeId(r.id);
+  const payload = cleanObject({
+    ownerId: sanitizeId(ownerId),
+    ownerEmail: clip(r.ownerEmail?.toLowerCase(), 160),
+    vehicleId: sanitizeId(r.vehicleId),
+    driverId: r.driverId ? sanitizeId(r.driverId) : undefined,
+    bookingId: r.bookingId ? sanitizeId(r.bookingId) : undefined,
+    dataOra: clip(r.dataOra, 64) || new Date().toISOString(),
+    categoria: r.categoria,
+    gravita: r.gravita,
+    impattoSicurezza: Boolean(r.impattoSicurezza),
+    descrizione: clip(r.descrizione, 2000) || 'Segnalazione',
+    localizzazione: cleanObject({
+      indirizzo: clip(r.localizzazione.indirizzo, 240) || 'Non specificato',
+      lat:
+        typeof r.localizzazione.lat === 'number' && Number.isFinite(r.localizzazione.lat)
+          ? r.localizzazione.lat
+          : undefined,
+      lng:
+        typeof r.localizzazione.lng === 'number' && Number.isFinite(r.localizzazione.lng)
+          ? r.localizzazione.lng
+          : undefined,
+      note: clip(r.localizzazione.note, 300),
+    }),
+    stato: r.stato,
+    allegatiRefs: sanitizeMediaRefs(r.allegatiRefs),
+    preventivoCosto:
+      typeof r.preventivoCosto === 'number' && Number.isFinite(r.preventivoCosto)
+        ? Math.max(0, Math.min(250000, r.preventivoCosto))
+        : undefined,
+    noteResponsabile: clip(r.noteResponsabile, 1500),
+    workflowHistory: (r.workflowHistory || []).slice(-20).map((s) =>
+      cleanObject({
+        stato: s.stato,
+        data: clip(s.data, 64) || new Date().toISOString(),
+        autore: clip(s.autore, 160) || 'sistema',
+        nota: clip(s.nota, 300),
+      }),
+    ),
+    safetyLockTriggered: Boolean(r.safetyLockTriggered),
+    closedAt: clip(r.closedAt, 64),
+    closedBy: clip(r.closedBy?.toLowerCase(), 160),
+    ...(isCreate ? { createdAt: serverTimestamp() } : {}),
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    if (isCreate) {
+      await setDoc(doc(db, 'incident_reports', id), payload);
+    } else {
+      await updateDoc(doc(db, 'incident_reports', id), payload);
+    }
+  } catch (err) {
+    handleFirestoreError(err, isCreate ? OperationType.CREATE : OperationType.UPDATE, `incident_reports/${id}`);
+  }
+}
+
+export async function createWaitlistEntryDoc(w: BookingWaitlistEntry, ownerId: string): Promise<void> {
+  const id = sanitizeId(w.id);
+  try {
+    await setDoc(
+      doc(db, 'booking_waitlist', id),
+      cleanObject({
+        ownerId: sanitizeId(ownerId),
+        requesterEmail: w.requesterEmail.trim().toLowerCase().slice(0, 160),
+        requesterName: clip(w.requesterName, 120) || w.requesterEmail,
+        vehicleId: sanitizeId(w.vehicleId),
+        driverId: w.driverId ? sanitizeId(w.driverId) : undefined,
+        dataInizio: clip(w.dataInizio, 32) || '',
+        dataFine: clip(w.dataFine, 32) || '',
+        destinazione: clip(w.destinazione, 200) || 'Destinazione',
+        motivo: clip(w.motivo, 400) || 'Trasferta',
+        passeggeri:
+          typeof w.passeggeri === 'number' && Number.isFinite(w.passeggeri)
+            ? Math.round(Math.max(1, Math.min(9, w.passeggeri)))
+            : undefined,
+        stato: w.stato,
+        notifiedAt: clip(w.notifiedAt, 64),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `booking_waitlist/${id}`);
+  }
+}
+
+export async function updateWaitlistStatusDoc(
+  id: string,
+  stato: BookingWaitlistEntry['stato'],
+): Promise<void> {
+  const cleanId = sanitizeId(id);
+  try {
+    await updateDoc(doc(db, 'booking_waitlist', cleanId), {
+      stato,
+      ...(stato === 'promossa' ? { notifiedAt: new Date().toISOString() } : {}),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `booking_waitlist/${cleanId}`);
+  }
+}
+
+export async function deleteWaitlistEntryDoc(id: string): Promise<void> {
+  const cleanId = sanitizeId(id);
+  try {
+    await deleteDoc(doc(db, 'booking_waitlist', cleanId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `booking_waitlist/${cleanId}`);
+  }
+}
+
+export async function createNotificationDoc(n: BookingNotification): Promise<void> {
+  const id = sanitizeId(n.id);
+  try {
+    await setDoc(
+      doc(db, 'booking_notifications', id),
+      cleanObject({
+        recipientEmail: (n.recipientEmail || 'all').trim().toLowerCase().slice(0, 160),
+        tipo: n.tipo,
+        titolo: clip(n.titolo, 140) || 'Notifica',
+        messaggio: clip(n.messaggio, 500) || '',
+        bookingId: n.bookingId ? sanitizeId(n.bookingId) : undefined,
+        vehicleId: n.vehicleId ? sanitizeId(n.vehicleId) : undefined,
+        incidentReportId: n.incidentReportId ? sanitizeId(n.incidentReportId) : undefined,
+        read: false,
+        createdAt: serverTimestamp(),
+      }),
+    );
+  } catch {
+    // Le notifiche non devono bloccare l'operazione principale
+  }
+}
+
+export async function markNotificationReadDoc(id: string): Promise<void> {
+  const cleanId = sanitizeId(id);
+  try {
+    await updateDoc(doc(db, 'booking_notifications', cleanId), { read: true });
+  } catch {
+    // best-effort
+  }
+}
+
+export async function saveBookingPolicyDoc(policy: BookingPolicy, actorEmail: string): Promise<void> {
+  try {
+    await setDoc(doc(db, 'booking_policies', 'default'), {
+      mode: policy.mode === 'manual' ? 'manual' : 'auto',
+      maxAutoDurationHours: Math.round(Math.max(1, Math.min(720, Number(policy.maxAutoDurationHours) || 48))),
+      requireApprovalForCategories: (policy.requireApprovalForCategories || []).slice(0, 10),
+      requireApprovalOnConflict: Boolean(policy.requireApprovalOnConflict),
+      updatedBy: actorEmail.trim().toLowerCase().slice(0, 160),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'booking_policies/default');
+  }
+}
+
+export async function approveOrUpdateBookingStatusDoc(
+  bookingId: string,
+  updates: Partial<Pick<Booking, 'stato' | 'approvatoDa' | 'approvatoIl' | 'motivoApprovazione' | 'conflittoSicurezza' | 'motivoConflitto'>>,
+): Promise<void> {
+  const id = sanitizeId(bookingId);
+  try {
+    await updateDoc(
+      doc(db, 'bookings', id),
+      cleanObject({
+        ...updates,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `bookings/${id}`);
+  }
+}
+

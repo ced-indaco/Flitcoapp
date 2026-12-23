@@ -5,19 +5,24 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { User, onAuthStateChanged, signOut } from 'firebase/auth';
-import { Download, FileSpreadsheet, FileUp, LogOut, Menu, RefreshCw, ShieldAlert } from 'lucide-react';
+import { Bell, Download, FileSpreadsheet, FileUp, LogOut, Menu, RefreshCw, ShieldAlert } from 'lucide-react';
 import {
   AccessRole,
   AciCostInfo,
   AppSection,
   AppUser,
   Booking,
+  BookingNotification,
+  BookingPolicy,
+  BookingWaitlistEntry,
   ChecklistItem,
   Driver,
   FleetData,
   FuelLevel,
   FuelLogRecord,
+  HandoverRecord,
   IncidentRecord,
+  IncidentReportRecord,
   InspectionRecord,
   InsuranceRecord,
   MaintenanceRecord,
@@ -29,8 +34,12 @@ import {
 import { ADMIN_EMAILS, auth } from './lib/firebase';
 import { createId, todayISO } from './lib/format';
 import {
+  approveOrUpdateBookingStatusDoc,
   cancelBookingAtomic,
   createBookingAtomic,
+  createHandoverImmutableDoc,
+  createNotificationDoc,
+  createWaitlistEntryDoc,
   decommissionVehicleDoc,
   deleteAppUserDoc,
   deleteDriverDoc,
@@ -43,22 +52,28 @@ import {
   deleteOperatingSiteDoc,
   deleteRoadTaxDoc,
   deleteVehicleDoc,
+  deleteWaitlistEntryDoc,
   ensureCedAdminDoc,
   importOfficialFlitcoFleet,
   listAppUsers,
   loadAllFleetData,
   loadBookingOnlyData,
+  loadExtendedBookingData,
+  markNotificationReadDoc,
   recordPickupAtomic,
   recordReturnAtomic,
   resolveUserAccess,
   restoreVehicleDoc,
+  saveBookingPolicyDoc,
   setVehicleWorkshopStatus,
   updateVehicleAciDoc,
   updateVehicleSiteDoc,
+  updateWaitlistStatusDoc,
   upsertAppUserDoc,
   upsertDriverDoc,
   upsertFuelLogDoc,
   upsertIncidentDoc,
+  upsertIncidentReportDoc,
   upsertInspectionDoc,
   upsertInsuranceDoc,
   upsertMaintenanceDoc,
@@ -67,6 +82,16 @@ import {
   upsertRoadTaxDoc,
   upsertVehicleDoc,
 } from './lib/firestoreRepo';
+import {
+  applySafetyLockForIncident,
+  cancelBookingTransactional,
+  createBookingsTransactional,
+  releaseBookingLocks,
+  unlockVehicleSafetyLock,
+} from './lib/bookingTransactions';
+import { ACTIVE_BOOKING_STATUSES, DEFAULT_BOOKING_POLICY } from './lib/smartBooking';
+import { shouldTriggerSafetyLock } from './components/views/IncidentReportsView';
+import { NotificationsDrawer } from './components/NotificationsDrawer';
 import {
   DeadlineRules,
   buildUnifiedDeadlines,
@@ -157,6 +182,12 @@ export default function App() {
   const [ocrModalOpen, setOcrModalOpen] = useState(false);
   const [rulesDrawerOpen, setRulesDrawerOpen] = useState(false);
   const [rulesVehicleId, setRulesVehicleId] = useState<string | null>(null);
+  const [handovers, setHandovers] = useState<HandoverRecord[]>([]);
+  const [incidentReports, setIncidentReports] = useState<IncidentReportRecord[]>([]);
+  const [waitlist, setWaitlist] = useState<BookingWaitlistEntry[]>([]);
+  const [notifications, setNotifications] = useState<BookingNotification[]>([]);
+  const [bookingPolicy, setBookingPolicy] = useState<BookingPolicy>(DEFAULT_BOOKING_POLICY);
+  const [notifDrawerOpen, setNotifDrawerOpen] = useState(false);
   const [deadlineRules, setDeadlineRules] = useState<DeadlineRules>(() => loadDeadlineRules());
   const [toast, setToast] = useState<string | null>(null);
   const [isSmartphone, setIsSmartphone] = useState<boolean>(() =>
@@ -187,9 +218,16 @@ export default function App() {
     setLoadingData(true);
     setSyncError(null);
     try {
-      const loaded =
-        role === 'prenotazioni' ? await loadBookingOnlyData() : await loadAllFleetData();
+      const [loaded, extended] = await Promise.all([
+        role === 'prenotazioni' ? loadBookingOnlyData() : loadAllFleetData(),
+        loadExtendedBookingData(role !== 'prenotazioni'),
+      ]);
       setData(loaded);
+      setHandovers(extended.handovers);
+      setIncidentReports(extended.incidentReports);
+      setWaitlist(extended.waitlist);
+      setNotifications(extended.notifications);
+      setBookingPolicy(extended.policy);
       if (role === 'admin' || role === 'gestione') {
         const usersList = await listAppUsers();
         setAppUsers(usersList);
@@ -209,6 +247,10 @@ export default function App() {
       if (!nextUser) {
         setAccessRole(null);
         setData(EMPTY_FLEET);
+        setHandovers([]);
+        setIncidentReports([]);
+        setWaitlist([]);
+        setNotifications([]);
         setAppUsers([]);
         setAuthReady(true);
         return;
@@ -250,22 +292,31 @@ export default function App() {
   const counts = useMemo(
     () => ({
       veicoli: data.vehicles.filter((v) => v.stato !== 'dismesso').length,
-      prenotazioni: data.bookings.filter((b) => b.stato === 'prenotata' || b.stato === 'in_corso').length,
+      prenotazioni: data.bookings.filter((b) => ACTIVE_BOOKING_STATUSES.has(b.stato)).length,
       storico: data.bookings.filter((b) => b.stato === 'completata' || b.stato === 'annullata').length,
       scadenziario: urgentDeadlinesCount,
       rifornimenti: data.fuelLogs.length,
       tagliandi: data.maintenance.length,
       revisioni: data.inspections.length,
       assicurazioni: data.insurances.length,
-      incidentiAperti: data.incidents.filter((i) => i.stato !== 'chiusa').length,
+      incidentiAperti:
+        data.incidents.filter((i) => i.stato !== 'chiusa').length +
+        incidentReports.filter((r) => r.stato !== 'chiusa').length,
       dismessi: data.vehicles.filter((v) => v.stato === 'dismesso').length,
       autisti: data.drivers.length,
       sedi: data.operatingSites.filter((s) => s.attiva).length,
       ocrPending: data.ocrDocuments.filter((d) => d.stato === 'pending_review').length,
       utenti: Math.max(ADMIN_EMAILS.length, appUsers.length),
     }),
-    [data, appUsers, urgentDeadlinesCount],
+    [data, appUsers, urgentDeadlinesCount, incidentReports],
   );
+
+  const unreadNotifCount = useMemo(() => {
+    const emailLower = (user?.email || '').trim().toLowerCase();
+    return notifications.filter(
+      (n) => !n.read && (n.recipientEmail === 'all' || !emailLower || n.recipientEmail === emailLower),
+    ).length;
+  }, [notifications, user]);
 
   // Controlla se tutti i 9 veicoli reali delle schede PDF sono già presenti
   const missingOfficialVehicles = useMemo(() => {
@@ -513,20 +564,378 @@ export default function App() {
     const target = data.bookings.find((b) => b.id === bookingId);
     if (!target) return;
     try {
-      await cancelBookingAtomic(bookingId, target.vehicleId);
-      setData((prev) => ({
-        ...prev,
-        bookings: prev.bookings.map((b) =>
-          b.id === bookingId ? { ...b, stato: 'annullata' } : b,
-        ),
-        vehicles: prev.vehicles.map((v) =>
-          v.id === target.vehicleId ? { ...v, stato: 'disponibile' } : v,
-        ),
-      }));
-      notify('Prenotazione annullata.');
+      const { promotedCandidate } = await cancelBookingTransactional(
+        target,
+        waitlist,
+        data.bookings,
+      );
+      setData((prev) => {
+        const remainingActive = prev.bookings.some(
+          (b) => b.id !== bookingId && b.vehicleId === target.vehicleId && ACTIVE_BOOKING_STATUSES.has(b.stato),
+        );
+        return {
+          ...prev,
+          bookings: prev.bookings.map((b) =>
+            b.id === bookingId ? { ...b, stato: 'annullata' } : b,
+          ),
+          vehicles: prev.vehicles.map((v) =>
+            v.id === target.vehicleId && !v.safetyLock?.active && !remainingActive
+              ? { ...v, stato: 'disponibile' }
+              : v,
+          ),
+        };
+      });
+      if (promotedCandidate) {
+        setWaitlist((prev) =>
+          prev.map((w) =>
+            w.id === promotedCandidate.id
+              ? { ...w, stato: 'promossa', notifiedAt: new Date().toISOString() }
+              : w,
+          ),
+        );
+        notify(`Prenotazione annullata. Promossa la richiesta di ${promotedCandidate.requesterName} in lista d’attesa.`);
+      } else {
+        notify('Prenotazione annullata e slot liberato.');
+      }
+      void cancelBookingAtomic; // legacy helper kept available
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Errore annullamento prenotazione.');
     }
+  };
+
+  // Transactional smart bookings (singole / ricorrenti)
+  const handleCreateBookingsBatch = async (bookingsList: Booking[], newDriver?: Driver) => {
+    if (!user || !canBook || !bookingsList.length) return;
+    const first = bookingsList[0];
+    const veh = data.vehicles.find((v) => v.id === first.vehicleId);
+    const notifPayload = {
+      recipientEmail: 'all',
+      tipo: first.stato === 'in_attesa_approvazione' ? ('approvazione' as const) : ('conferma' as const),
+      titolo:
+        first.stato === 'in_attesa_approvazione'
+          ? `Richiesta approvazione ${veh?.targa || ''}`
+          : `Prenotazione confermata ${veh?.targa || ''}`,
+      messaggio: `${first.destinazione} · ${bookingsList.length > 1 ? `${bookingsList.length} occorrenze` : first.dataInizio.slice(0, 16).replace('T', ' ')}`,
+      bookingId: first.id,
+      vehicleId: first.vehicleId,
+    };
+    const { createdBookings, skippedDuplicate } = await createBookingsTransactional(
+      bookingsList,
+      user.uid,
+      newDriver,
+      notifPayload,
+    );
+    if (skippedDuplicate || !createdBookings.length) {
+      notify('Prenotazione già registrata (doppio invio ignorato).');
+      return;
+    }
+    const isSoon = new Date(first.dataInizio).getTime() - Date.now() <= 48 * 3600 * 1000;
+    setData((prev) => ({
+      ...prev,
+      drivers: newDriver ? [newDriver, ...prev.drivers] : prev.drivers,
+      bookings: [...createdBookings, ...prev.bookings],
+      vehicles: prev.vehicles.map((v) =>
+        v.id === first.vehicleId && first.stato === 'prenotata' && v.stato === 'disponibile' && isSoon
+          ? { ...v, stato: 'prenotato' }
+          : v,
+      ),
+    }));
+    setNotifications((prev) => [
+      {
+        id: createId('ntf'),
+        ...notifPayload,
+        read: false,
+        createdAt: new Date().toISOString(),
+      },
+      ...prev,
+    ]);
+    notify(
+      first.stato === 'in_attesa_approvazione'
+        ? 'Richiesta inviata in attesa di approvazione responsabile.'
+        : createdBookings.length > 1
+          ? `${createdBookings.length} prenotazioni ricorrenti confermate.`
+          : 'Prenotazione confermata.',
+    );
+  };
+
+  // Digital Handover (Check-in / Check-out) creating immutable snapshot
+  const handleHandoverComplete = async (params: {
+    handover: HandoverRecord;
+    fuelLevelLegacy: FuelLevel;
+    linkedIncident?: IncidentRecord;
+    requestFuelLogPrompt?: { litri?: number; importo?: number };
+    requestMaintenancePrompt?: boolean;
+  }) => {
+    if (!user || !canBook) return;
+    const { handover, fuelLevelLegacy, linkedIncident, requestFuelLogPrompt, requestMaintenancePrompt } = params;
+    const target = data.bookings.find((b) => b.id === handover.bookingId);
+    const veh = target ? data.vehicles.find((v) => v.id === target.vehicleId) : undefined;
+    if (!target || !veh) return;
+
+    await createHandoverImmutableDoc(handover, user.uid);
+    setHandovers((prev) => [handover, ...prev]);
+
+    if (handover.fase === 'ritiro') {
+      const payload = {
+        dataRitiroEffettiva: handover.timestamp,
+        kmRitiro: handover.km,
+        carburanteRitiro: fuelLevelLegacy,
+        noteRitiro: [handover.danniNote, handover.anomalieNote].filter(Boolean).join(' · '),
+        checklistRitiro: handover.checklist,
+        fotoRitiroIds: [],
+      };
+      await recordPickupAtomic(target.id, veh.id, veh.kmAttuali, payload);
+      setData((prev) => ({
+        ...prev,
+        bookings: prev.bookings.map((b) => (b.id === target.id ? { ...b, ...payload, stato: 'in_corso' } : b)),
+        vehicles: prev.vehicles.map((v) =>
+          v.id === veh.id ? { ...v, stato: 'in_uso', kmAttuali: Math.max(v.kmAttuali, handover.km) } : v,
+        ),
+      }));
+      notify('Ritiro digitale completato e scheda immutabile salvata.');
+    } else {
+      const payload = {
+        dataConsegnaEffettiva: handover.timestamp,
+        kmConsegna: handover.km,
+        carburanteConsegna: fuelLevelLegacy,
+        noteConsegna: [handover.danniNote, handover.anomalieNote].filter(Boolean).join(' · '),
+        checklistConsegna: handover.checklist,
+        fotoConsegnaIds: [],
+        segnalazioneTesto: linkedIncident?.descrizione,
+      };
+      await recordReturnAtomic(target.id, veh.id, veh.kmAttuali, user.uid, payload, linkedIncident);
+      await releaseBookingLocks(target);
+      const putInWorkshop = linkedIncident?.gravita === 'alta';
+      setData((prev) => ({
+        ...prev,
+        bookings: prev.bookings.map((b) => (b.id === target.id ? { ...b, ...payload, stato: 'completata' } : b)),
+        vehicles: prev.vehicles.map((v) =>
+          v.id === veh.id
+            ? {
+                ...v,
+                stato: putInWorkshop ? 'manutenzione' : v.safetyLock?.active ? 'manutenzione' : 'disponibile',
+                kmAttuali: Math.max(v.kmAttuali, handover.km),
+              }
+            : v,
+        ),
+        incidents: linkedIncident ? [linkedIncident, ...prev.incidents] : prev.incidents,
+      }));
+      const extraHint =
+        requestFuelLogPrompt || requestMaintenancePrompt
+          ? ` Ricordati di confermare ${[
+              requestFuelLogPrompt ? 'il rifornimento' : '',
+              requestMaintenancePrompt ? 'l’intervento officina' : '',
+            ]
+              .filter(Boolean)
+              .join(' e ')} nella sezione dedicata.`
+          : '';
+      notify(`Consegna digitale completata e scheda immutabile salvata.${extraHint}`);
+    }
+  };
+
+  const handleApproveBooking = async (booking: Booking) => {
+    if (!canEdit || !user?.email) return;
+    try {
+      const nowIso = new Date().toISOString();
+      await approveOrUpdateBookingStatusDoc(booking.id, {
+        stato: 'prenotata',
+        approvatoDa: user.email.toLowerCase(),
+        approvatoIl: nowIso,
+      });
+      setData((prev) => ({
+        ...prev,
+        bookings: prev.bookings.map((b) =>
+          b.id === booking.id
+            ? { ...b, stato: 'prenotata', approvatoDa: user.email?.toLowerCase(), approvatoIl: nowIso }
+            : b,
+        ),
+      }));
+      const notif: BookingNotification = {
+        id: createId('ntf'),
+        recipientEmail: booking.creataDaEmail || 'all',
+        tipo: 'approvazione',
+        titolo: 'Prenotazione approvata',
+        messaggio: `La richiesta per ${booking.destinazione} (${booking.dataInizio.slice(0, 16).replace('T', ' ')}) è stata approvata.`,
+        bookingId: booking.id,
+        vehicleId: booking.vehicleId,
+        read: false,
+        createdAt: nowIso,
+      };
+      await createNotificationDoc(notif);
+      setNotifications((prev) => [notif, ...prev]);
+      notify('Prenotazione approvata.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Errore approvazione prenotazione.');
+    }
+  };
+
+  const handleRejectBooking = async (booking: Booking) => {
+    if (!canEdit) return;
+    await handleCancelBooking(booking.id);
+  };
+
+  const handleJoinWaitlist = async (
+    entry: Omit<BookingWaitlistEntry, 'id' | 'createdAt' | 'stato'>,
+  ) => {
+    if (!user || !canBook) return;
+    const rec: BookingWaitlistEntry = {
+      ...entry,
+      id: createId('wlt'),
+      stato: 'in_attesa',
+      createdAt: new Date().toISOString(),
+    };
+    await createWaitlistEntryDoc(rec, user.uid);
+    setWaitlist((prev) => [rec, ...prev]);
+    notify('Inserito in lista d’attesa. Riceverai notifica se lo slot si libera.');
+  };
+
+  const handlePromoteWaitlist = async (entry: BookingWaitlistEntry) => {
+    if (!canEdit) return;
+    try {
+      await updateWaitlistStatusDoc(entry.id, 'promossa');
+      setWaitlist((prev) =>
+        prev.map((w) =>
+          w.id === entry.id ? { ...w, stato: 'promossa', notifiedAt: new Date().toISOString() } : w,
+        ),
+      );
+      const notif: BookingNotification = {
+        id: createId('ntf'),
+        recipientEmail: entry.requesterEmail,
+        tipo: 'lista_attesa',
+        titolo: 'Slot promosso dalla lista d’attesa',
+        messaggio: `Puoi ora convertire in prenotazione lo slot per ${entry.destinazione}.`,
+        vehicleId: entry.vehicleId,
+        read: false,
+        createdAt: new Date().toISOString(),
+      };
+      await createNotificationDoc(notif);
+      setNotifications((prev) => [notif, ...prev]);
+      notify(`Richiesta di ${entry.requesterName} promossa.`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Errore promozione lista d’attesa.');
+    }
+  };
+
+  const handleDeleteWaitlist = async (id: string) => {
+    try {
+      await deleteWaitlistEntryDoc(id);
+      setWaitlist((prev) => prev.filter((w) => w.id !== id));
+      notify('Richiesta rimossa dalla lista d’attesa.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Errore rimozione lista d’attesa.');
+    }
+  };
+
+  const handleSaveBookingPolicy = async (policy: BookingPolicy) => {
+    if (!canEdit || !user?.email) return;
+    try {
+      await saveBookingPolicyDoc(policy, user.email);
+      setBookingPolicy({ ...policy, updatedBy: user.email, updatedAt: new Date().toISOString() });
+      notify('Regole workflow approvazione salvate.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Errore salvataggio workflow.');
+    }
+  };
+
+  const handleSaveIncidentReport = async (report: IncidentReportRecord, isCreate = true) => {
+    if (!user || !canBook) return;
+    try {
+      await upsertIncidentReportDoc(report, isCreate ? user.uid : report.ownerId, isCreate);
+      setIncidentReports((prev) =>
+        isCreate ? [report, ...prev] : prev.map((r) => (r.id === report.id ? report : r)),
+      );
+      const triggerLock = shouldTriggerSafetyLock(
+        report.categoria,
+        report.gravita,
+        report.impattoSicurezza,
+      );
+      const targetVeh = data.vehicles.find((v) => v.id === report.vehicleId);
+      if (triggerLock && targetVeh && !targetVeh.safetyLock?.active && report.stato !== 'chiusa') {
+        const { flaggedBookingIds } = await applySafetyLockForIncident(
+          report,
+          data.bookings,
+          user.email || 'operatore',
+        );
+        const nowIso = new Date().toISOString();
+        setData((prev) => ({
+          ...prev,
+          vehicles: prev.vehicles.map((v) =>
+            v.id === report.vehicleId
+              ? {
+                  ...v,
+                  stato: 'manutenzione',
+                  safetyLock: {
+                    active: true,
+                    reason: `[${report.categoria.replace(/_/g, ' ')}] ${report.descrizione.slice(0, 180)}`,
+                    incidentReportId: report.id,
+                    lockedAt: nowIso,
+                    lockedBy: (user.email || 'operatore').toLowerCase(),
+                  },
+                }
+              : v,
+          ),
+          bookings: prev.bookings.map((b) =>
+            flaggedBookingIds.includes(b.id)
+              ? {
+                  ...b,
+                  stato: 'in_revisione',
+                  conflittoSicurezza: true,
+                  motivoConflitto: `Blocco sicurezza da segnalazione ${report.id}`,
+                }
+              : b,
+          ),
+        }));
+        setNotifications((prev) => [
+          {
+            id: createId('ntf'),
+            recipientEmail: 'all',
+            tipo: 'sicurezza',
+            titolo: `Blocco sicurezza ${targetVeh.targa}`,
+            messaggio: `${flaggedBookingIds.length} prenotazioni future marcate in revisione.`,
+            vehicleId: targetVeh.id,
+            incidentReportId: report.id,
+            read: false,
+            createdAt: nowIso,
+          },
+          ...prev,
+        ]);
+        notify(
+          `Segnalazione salvata: veicolo ${targetVeh.targa} bloccato per sicurezza (${flaggedBookingIds.length} prenotazioni future in revisione).`,
+        );
+      } else {
+        notify(isCreate ? 'Segnalazione strutturata inviata.' : 'Stato segnalazione aggiornato.');
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Errore salvataggio segnalazione strutturata.');
+      throw err;
+    }
+  };
+
+  const handleUnlockVehicle = async (vehicle: Vehicle, reason: string) => {
+    if (!canEdit || !user?.email) return;
+    try {
+      const nextLock = await unlockVehicleSafetyLock(vehicle, user.email, reason);
+      setData((prev) => ({
+        ...prev,
+        vehicles: prev.vehicles.map((v) =>
+          v.id === vehicle.id ? { ...v, stato: 'disponibile', safetyLock: nextLock } : v,
+        ),
+      }));
+      notify(`Veicolo ${vehicle.targa} sbloccato e riportato disponibile.`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Errore sblocco veicolo.');
+    }
+  };
+
+  const handleMarkNotificationRead = async (id: string) => {
+    await markNotificationReadDoc(id);
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+  };
+
+  const handleMarkAllNotificationsRead = async () => {
+    const unreadIds = notifications.filter((n) => !n.read).map((n) => n.id);
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    await Promise.all(unreadIds.map((id) => markNotificationReadDoc(id)));
   };
 
   // Office registries
@@ -1074,6 +1483,19 @@ export default function App() {
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
+              onClick={() => setNotifDrawerOpen(true)}
+              title="Notifiche"
+              className="relative p-2 text-[#5b6472] hover:text-[#0c1e35] hover:bg-[#f2f4f7] rounded-lg transition-colors min-w-[40px] min-h-[40px] flex items-center justify-center"
+            >
+              <Bell className="w-4 h-4" />
+              {unreadNotifCount > 0 ? (
+                <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#b91c1c] text-white text-[10px] font-bold flex items-center justify-center">
+                  {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
+                </span>
+              ) : null}
+            </button>
+            <button
+              type="button"
               onClick={() => openRulesAssistant()}
               title="Assistente Regole & Sinistri"
               className="p-2 text-[#b45309] hover:text-[#92400e] hover:bg-[#fffbeb] rounded-lg transition-colors min-w-[40px] min-h-[40px] flex items-center justify-center"
@@ -1121,14 +1543,29 @@ export default function App() {
               vehicles={data.vehicles}
               drivers={data.drivers}
               bookings={data.bookings}
+              operatingSites={data.operatingSites}
+              handovers={handovers}
+              waitlist={waitlist}
+              bookingPolicy={bookingPolicy}
               canEdit={canBook}
+              isManagerOrAdmin={canEdit}
+              currentUserId={user.uid}
               mobileMode={isSmartphone}
               currentUserEmail={user.email}
               onCreateBooking={handleCreateBooking}
+              onCreateBookingsBatch={handleCreateBookingsBatch}
               onPickup={handlePickup}
               onReturn={handleReturn}
+              onHandoverComplete={handleHandoverComplete}
               onCancelBooking={handleCancelBooking}
+              onApproveBooking={handleApproveBooking}
+              onRejectBooking={handleRejectBooking}
+              onJoinWaitlist={handleJoinWaitlist}
+              onPromoteWaitlist={handlePromoteWaitlist}
+              onDeleteWaitlist={handleDeleteWaitlist}
+              onSavePolicy={handleSaveBookingPolicy}
               onReportIncident={handleSaveIncident}
+              onSubmitIncidentReport={(rep) => handleSaveIncidentReport(rep, true)}
               onOpenOcr={canBook ? () => setOcrModalOpen(true) : undefined}
               onOpenRules={openRulesAssistant}
               preselectedVehicleId={preselectedVehicleId}
@@ -1140,6 +1577,15 @@ export default function App() {
             />
           )}
         </main>
+
+        <NotificationsDrawer
+          open={notifDrawerOpen}
+          notifications={notifications}
+          currentUserEmail={user.email}
+          onClose={() => setNotifDrawerOpen(false)}
+          onMarkRead={handleMarkNotificationRead}
+          onMarkAllRead={handleMarkAllNotificationsRead}
+        />
 
         <OcrUploadModal
           open={ocrModalOpen}
@@ -1218,6 +1664,20 @@ export default function App() {
             <span className="hidden sm:inline-flex">
               <StatusText label={headerRole.label} tone={headerRole.tone} />
             </span>
+
+            <button
+              type="button"
+              onClick={() => setNotifDrawerOpen(true)}
+              title="Centro notifiche"
+              className="relative p-2 text-[#5b6472] hover:text-[#0c1e35] hover:bg-[#f2f4f7] rounded-lg transition-colors"
+            >
+              <Bell className="w-4 h-4" />
+              {unreadNotifCount > 0 ? (
+                <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#b91c1c] text-white text-[10px] font-bold flex items-center justify-center">
+                  {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
+                </span>
+              ) : null}
+            </button>
 
             <button
               type="button"
@@ -1321,6 +1781,7 @@ export default function App() {
                   onDecommission={handleDecommissionVehicle}
                   onQuickBook={openQuickBookingForVehicle}
                   onOpenRules={openRulesAssistant}
+                  onUnlockVehicle={handleUnlockVehicle}
                 />
               ) : null}
 
@@ -1339,13 +1800,28 @@ export default function App() {
                   vehicles={data.vehicles}
                   drivers={data.drivers}
                   bookings={data.bookings}
+                  operatingSites={data.operatingSites}
+                  handovers={handovers}
+                  waitlist={waitlist}
+                  bookingPolicy={bookingPolicy}
                   canEdit={canBook}
+                  isManagerOrAdmin={canEdit}
+                  currentUserId={user.uid}
                   currentUserEmail={user.email}
                   onCreateBooking={handleCreateBooking}
+                  onCreateBookingsBatch={handleCreateBookingsBatch}
                   onPickup={handlePickup}
                   onReturn={handleReturn}
+                  onHandoverComplete={handleHandoverComplete}
                   onCancelBooking={handleCancelBooking}
+                  onApproveBooking={handleApproveBooking}
+                  onRejectBooking={handleRejectBooking}
+                  onJoinWaitlist={handleJoinWaitlist}
+                  onPromoteWaitlist={handlePromoteWaitlist}
+                  onDeleteWaitlist={handleDeleteWaitlist}
+                  onSavePolicy={handleSaveBookingPolicy}
                   onReportIncident={handleSaveIncident}
+                  onSubmitIncidentReport={(rep) => handleSaveIncidentReport(rep, true)}
                   onOpenOcr={canBook ? () => setOcrModalOpen(true) : undefined}
                   onOpenRules={openRulesAssistant}
                   preselectedVehicleId={preselectedVehicleId}
@@ -1362,6 +1838,7 @@ export default function App() {
                   bookings={data.bookings}
                   vehicles={data.vehicles}
                   drivers={data.drivers}
+                  handovers={handovers}
                 />
               ) : null}
 
@@ -1433,11 +1910,20 @@ export default function App() {
               {activeSection === 'incidenti' ? (
                 <IncidentsView
                   records={data.incidents}
+                  incidentReports={incidentReports}
                   vehicles={data.vehicles}
                   drivers={data.drivers}
+                  bookings={data.bookings}
+                  operatingSites={data.operatingSites}
                   canEdit={canEdit}
+                  isAdmin={isAdmin}
+                  ownerId={user.uid}
+                  userEmail={user.email}
                   onSave={handleSaveIncident}
                   onDelete={handleDeleteIncident}
+                  onSaveReport={handleSaveIncidentReport}
+                  onOpenRules={openRulesAssistant}
+                  onUnlockVehicle={handleUnlockVehicle}
                 />
               ) : null}
 
@@ -1487,6 +1973,15 @@ export default function App() {
         currentUserId={user.uid}
         currentUserEmail={user.email}
         onSubmitDocument={handleSubmitOcrDocument}
+      />
+
+      <NotificationsDrawer
+        open={notifDrawerOpen}
+        notifications={notifications}
+        currentUserEmail={user.email}
+        onClose={() => setNotifDrawerOpen(false)}
+        onMarkRead={handleMarkNotificationRead}
+        onMarkAllRead={handleMarkAllNotificationsRead}
       />
 
       <RulesAssistantDrawer

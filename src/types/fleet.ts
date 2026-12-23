@@ -70,6 +70,17 @@ export interface AciCostInfo {
   aggiornatoIl: string;
 }
 
+export interface SafetyLock {
+  active: boolean;
+  reason: string;
+  incidentReportId?: string;
+  lockedAt: string;
+  lockedBy: string;
+  unlockedAt?: string;
+  unlockedBy?: string;
+  unlockReason?: string;
+}
+
 export interface Vehicle {
   id: string;
   targa: string;
@@ -99,6 +110,7 @@ export interface Vehicle {
   note?: string;
   dismissioneData?: string;
   dismissioneMotivo?: string;
+  safetyLock?: SafetyLock;
   createdAt: string;
 }
 
@@ -117,7 +129,13 @@ export interface Driver {
   createdAt: string;
 }
 
-export type BookingStatus = 'prenotata' | 'in_corso' | 'completata' | 'annullata';
+export type BookingStatus =
+  | 'prenotata'
+  | 'in_attesa_approvazione'
+  | 'in_corso'
+  | 'in_revisione'
+  | 'completata'
+  | 'annullata';
 
 export type FuelLevel = '1/4' | '1/2' | '3/4' | 'Pieno' | 'Riserva';
 
@@ -130,6 +148,7 @@ export interface ChecklistItem {
 
 export interface Booking {
   id: string;
+  ownerId?: string;
   vehicleId: string;
   driverId: string;
   dataInizio: string;
@@ -153,6 +172,16 @@ export interface Booking {
   fotoConsegnaIds: string[];
   // Segnalazione alla consegna
   segnalazioneTesto?: string;
+  // Smart booking / Workflow / Conflitti
+  ricorrenzaId?: string;
+  creataDaEmail?: string;
+  perContoDi?: string;
+  approvatoDa?: string;
+  approvatoIl?: string;
+  motivoApprovazione?: string;
+  conflittoSicurezza?: boolean;
+  motivoConflitto?: string;
+  passeggeri?: number;
   createdAt: string;
 }
 
@@ -310,6 +339,156 @@ export interface OcrDocumentRecord {
   updatedAt?: string;
 }
 
+export interface MediaRef {
+  id: string;
+  storagePath: string;
+  downloadUrl?: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes?: number;
+  uploadedAt: string;
+  localOnly?: boolean;
+}
+
+export type HandoverPhase = 'ritiro' | 'consegna';
+export type EnergyLevelType = 'carburante' | 'batteria';
+
+export interface HandoverRecord {
+  id: string;
+  bookingId: string;
+  vehicleId: string;
+  driverId: string;
+  ownerId: string;
+  driverNome: string;
+  fase: HandoverPhase;
+  timestamp: string;
+  km: number;
+  livelloEnergiaTipo: EnergyLevelType;
+  livelloPercentuale: number;
+  confermaIdentita: boolean;
+  checklist?: ChecklistItem[];
+  danniNote?: string;
+  anomalieNote?: string;
+  mediaRefs: MediaRef[];
+  confermato: boolean;
+  linkedFuelLogId?: string;
+  linkedMaintenanceId?: string;
+  createdAt: string;
+}
+
+export type IncidentReportCategory =
+  | 'incidente_stradale'
+  | 'danno_carrozzeria'
+  | 'problema_meccanico'
+  | 'spie_accese'
+  | 'pneumatici'
+  | 'smarrimento_documenti'
+  | 'furto_tentato_furto';
+
+export type IncidentReportSeverity = 'bassa' | 'media' | 'alta' | 'critica';
+
+export type IncidentReportStatus =
+  | 'segnalata'
+  | 'in_verifica'
+  | 'intervento'
+  | 'riparazione'
+  | 'chiusa';
+
+export interface IncidentWorkflowStep {
+  stato: IncidentReportStatus;
+  data: string;
+  autore: string;
+  nota?: string;
+}
+
+export interface IncidentLocationInfo {
+  indirizzo: string;
+  lat?: number;
+  lng?: number;
+  note?: string;
+}
+
+export interface IncidentReportRecord {
+  id: string;
+  ownerId: string;
+  ownerEmail?: string;
+  vehicleId: string;
+  driverId?: string;
+  bookingId?: string;
+  dataOra: string;
+  categoria: IncidentReportCategory;
+  gravita: IncidentReportSeverity;
+  impattoSicurezza: boolean;
+  descrizione: string;
+  localizzazione: IncidentLocationInfo;
+  stato: IncidentReportStatus;
+  allegatiRefs: MediaRef[];
+  preventivoCosto?: number;
+  noteResponsabile?: string;
+  workflowHistory: IncidentWorkflowStep[];
+  safetyLockTriggered: boolean;
+  closedAt?: string;
+  closedBy?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface BookingLockSlot {
+  bookingId: string;
+  start: string;
+  end: string;
+}
+
+export type WaitlistStatus = 'in_attesa' | 'promossa' | 'convertita' | 'annullata';
+
+export interface BookingWaitlistEntry {
+  id: string;
+  ownerId: string;
+  requesterEmail: string;
+  requesterName: string;
+  vehicleId: string;
+  driverId?: string;
+  dataInizio: string;
+  dataFine: string;
+  destinazione: string;
+  motivo: string;
+  passeggeri?: number;
+  stato: WaitlistStatus;
+  notifiedAt?: string;
+  createdAt: string;
+}
+
+export type BookingNotificationType =
+  | 'conferma'
+  | 'modifica'
+  | 'annullamento'
+  | 'approvazione'
+  | 'lista_attesa'
+  | 'sicurezza';
+
+export interface BookingNotification {
+  id: string;
+  recipientEmail: string; // email lowercased or 'all'
+  tipo: BookingNotificationType;
+  titolo: string;
+  messaggio: string;
+  bookingId?: string;
+  vehicleId?: string;
+  incidentReportId?: string;
+  read: boolean;
+  createdAt: string;
+}
+
+export interface BookingPolicy {
+  id: string;
+  mode: 'auto' | 'manual';
+  maxAutoDurationHours: number;
+  requireApprovalForCategories: VehicleCategory[];
+  requireApprovalOnConflict: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface FleetData {
   vehicles: Vehicle[];
   drivers: Driver[];
@@ -322,4 +501,8 @@ export interface FleetData {
   fuelLogs: FuelLogRecord[];
   operatingSites: OperatingSite[];
   ocrDocuments: OcrDocumentRecord[];
+  handovers?: HandoverRecord[];
+  incidentReports?: IncidentReportRecord[];
+  bookingWaitlist?: BookingWaitlistEntry[];
+  bookingNotifications?: BookingNotification[];
 }

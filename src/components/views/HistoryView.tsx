@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Camera, Download, Eye, Search } from 'lucide-react';
-import { Booking, Driver, Vehicle } from '../../types/fleet';
+import { Camera, Download, Eye, FileCheck2, Search } from 'lucide-react';
+import { Booking, Driver, HandoverRecord, Vehicle } from '../../types/fleet';
 import {
   downloadCsv,
   formatDateTime,
@@ -15,20 +15,24 @@ import {
   StatusText,
   btnSecondaryClass,
 } from '../ui';
+import { UsageSheetModal } from '../UsageSheetModal';
 
 export function HistoryView({
   bookings,
   vehicles,
   drivers,
+  handovers = [],
 }: {
   bookings: Booking[];
   vehicles: Vehicle[];
   drivers: Driver[];
+  handovers?: HandoverRecord[];
 }) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'tutti' | 'completata' | 'annullata'>('tutti');
   const [vehicleFilter, setVehicleFilter] = useState('tutti');
   const [selected, setSelected] = useState<Booking | null>(null);
+  const [sheetTarget, setSheetTarget] = useState<Booking | null>(null);
 
   const vehicleMap = useMemo(() => new Map(vehicles.map((v) => [v.id, v])), [vehicles]);
   const driverMap = useMemo(() => new Map(drivers.map((d) => [d.id, d])), [drivers]);
@@ -227,14 +231,26 @@ export function HistoryView({
                         ) : null}
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => setSelected(b)}
-                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1d4ed8] hover:underline"
-                        >
-                          {photoCount > 0 ? <Camera className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                          {photoCount > 0 ? `Apri (${photoCount})` : 'Apri'}
-                        </button>
+                        <div className="inline-flex items-center gap-3">
+                          {handovers.some((h) => h.bookingId === b.id) ? (
+                            <button
+                              type="button"
+                              onClick={() => setSheetTarget(b)}
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-[#15803d] hover:underline"
+                            >
+                              <FileCheck2 className="w-3.5 h-3.5" />
+                              Scheda digitale
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => setSelected(b)}
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1d4ed8] hover:underline"
+                          >
+                            {photoCount > 0 ? <Camera className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                            {photoCount > 0 ? `Apri (${photoCount})` : 'Apri'}
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -327,9 +343,35 @@ export function HistoryView({
               <h4 className="text-xs font-semibold text-[#344054]">Foto della consegna</h4>
               <PhotoGallery photoIds={selected.fotoConsegnaIds} />
             </div>
+
+            {handovers.some((h) => h.bookingId === selected.id) ? (
+              <div className="pt-2 border-t border-[#e4e7ec] flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = selected;
+                    setSelected(null);
+                    setSheetTarget(target);
+                  }}
+                  className={btnSecondaryClass}
+                >
+                  <FileCheck2 className="w-4 h-4 text-[#15803d]" />
+                  Apri scheda digitale immutabile
+                </button>
+              </div>
+            ) : null}
           </div>
         ) : null}
       </Modal>
+
+      <UsageSheetModal
+        open={Boolean(sheetTarget)}
+        booking={sheetTarget}
+        vehicle={sheetTarget ? vehicleMap.get(sheetTarget.vehicleId) : undefined}
+        driver={sheetTarget ? driverMap.get(sheetTarget.driverId) : undefined}
+        handovers={handovers}
+        onClose={() => setSheetTarget(null)}
+      />
     </div>
   );
 }

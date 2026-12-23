@@ -1,16 +1,43 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, Camera, CheckCircle2, FileText, Play, Plus, ScanLine, ShieldAlert } from 'lucide-react';
+import {
+  AlertTriangle,
+  Calendar,
+  Camera,
+  CheckCircle2,
+  Clock,
+  FileCheck2,
+  FileText,
+  List,
+  Lock,
+  Play,
+  Plus,
+  ScanLine,
+  Settings2,
+  ShieldAlert,
+  Sparkles,
+  Trash2,
+  Users,
+  XCircle,
+} from 'lucide-react';
 import {
   Booking,
+  BookingPolicy,
+  BookingWaitlistEntry,
   ChecklistItem,
   ChecklistOutcome,
   Driver,
   FuelLevel,
+  FuelType,
+  HandoverPhase,
+  HandoverRecord,
   IncidentCategory,
   IncidentRecord,
+  IncidentReportRecord,
   IncidentSeverity,
   IncidentType,
+  OperatingSite,
   Vehicle,
+  VehicleCategory,
 } from '../../types/fleet';
 import { FAULT_SHEET_PDF_URL } from '../../data/flitcoFleet';
 import {
@@ -21,6 +48,20 @@ import {
   nowDateTimeLocal,
   todayISO,
 } from '../../lib/format';
+import {
+  ACTIVE_BOOKING_STATUSES,
+  DEFAULT_BOOKING_POLICY,
+  RecurrenceFrequency,
+  generateRecurringSlots,
+  isVehicleAvailableForSlot,
+  rankVehiclesForSmartMatch,
+  shouldRequireApproval,
+  toLocalDateTimeString,
+} from '../../lib/smartBooking';
+import { BookingCalendarView } from '../BookingCalendarView';
+import { HandoverModal } from '../HandoverModal';
+import { UsageSheetModal } from '../UsageSheetModal';
+import { NewIncidentReportModal } from './IncidentReportsView';
 import {
   ConfirmDialog,
   EmptyState,
@@ -50,6 +91,28 @@ const QUICK_CHECKLIST_ITEMS = [
   'Livelli',
   'Carrozzeria e documenti',
 ];
+const ALL_CATEGORIES: VehicleCategory[] = ['City Car', 'Berlina', 'Station Wagon', 'SUV', 'Furgone'];
+const ALL_FUELS: FuelType[] = ['Benzina', 'Diesel', 'Ibrida', 'Plug-in Hybrid', 'Elettrica', 'GPL', 'Metano'];
+
+function bookingStatusMeta(stato: Booking['stato']): {
+  label: string;
+  tone: 'ok' | 'info' | 'warn' | 'danger' | 'neutral';
+} {
+  switch (stato) {
+    case 'in_corso':
+      return { label: 'In uso', tone: 'warn' };
+    case 'in_attesa_approvazione':
+      return { label: 'In attesa approvazione', tone: 'warn' };
+    case 'in_revisione':
+      return { label: 'In revisione (sicurezza)', tone: 'danger' };
+    case 'prenotata':
+      return { label: 'Prenotata', tone: 'info' };
+    case 'completata':
+      return { label: 'Completata', tone: 'ok' };
+    case 'annullata':
+      return { label: 'Annullata', tone: 'neutral' };
+  }
+}
 
 function ChecklistToggleGroup({
   values,
@@ -103,25 +166,48 @@ export function BookingsView({
   vehicles,
   drivers,
   bookings,
+  operatingSites = [],
+  handovers = [],
+  waitlist = [],
+  bookingPolicy = DEFAULT_BOOKING_POLICY,
   canEdit,
+  isManagerOrAdmin = false,
+  currentUserId = '',
+  currentUserEmail,
   onCreateBooking,
+  onCreateBookingsBatch,
   onPickup,
   onReturn,
+  onHandoverComplete,
   onCancelBooking,
+  onApproveBooking,
+  onRejectBooking,
+  onJoinWaitlist,
+  onPromoteWaitlist,
+  onDeleteWaitlist,
+  onSavePolicy,
   onReportIncident,
+  onSubmitIncidentReport,
   preselectedVehicleId,
   openNewTrigger,
   onConsumeTriggers,
   mobileMode = false,
-  currentUserEmail,
   onOpenOcr,
   onOpenRules,
 }: {
   vehicles: Vehicle[];
   drivers: Driver[];
   bookings: Booking[];
+  operatingSites?: OperatingSite[];
+  handovers?: HandoverRecord[];
+  waitlist?: BookingWaitlistEntry[];
+  bookingPolicy?: BookingPolicy;
   canEdit: boolean;
+  isManagerOrAdmin?: boolean;
+  currentUserId?: string;
+  currentUserEmail?: string | null;
   onCreateBooking: (booking: Booking, newDriver?: Driver) => void;
+  onCreateBookingsBatch?: (bookings: Booking[], newDriver?: Driver) => Promise<void>;
   onPickup: (
     bookingId: string,
     payload: {
@@ -146,26 +232,53 @@ export function BookingsView({
     },
     linkedIncident?: IncidentRecord,
   ) => void;
+  onHandoverComplete?: (params: {
+    handover: HandoverRecord;
+    fuelLevelLegacy: FuelLevel;
+    linkedIncident?: IncidentRecord;
+    requestFuelLogPrompt?: { litri?: number; importo?: number };
+    requestMaintenancePrompt?: boolean;
+  }) => Promise<void>;
   onCancelBooking: (bookingId: string) => void;
+  onApproveBooking?: (booking: Booking) => Promise<void> | void;
+  onRejectBooking?: (booking: Booking) => Promise<void> | void;
+  onJoinWaitlist?: (entry: Omit<BookingWaitlistEntry, 'id' | 'createdAt' | 'stato'>) => Promise<void> | void;
+  onPromoteWaitlist?: (entry: BookingWaitlistEntry) => Promise<void> | void;
+  onDeleteWaitlist?: (id: string) => Promise<void> | void;
+  onSavePolicy?: (policy: BookingPolicy) => Promise<void> | void;
   onReportIncident: (incident: IncidentRecord) => void;
+  onSubmitIncidentReport?: (report: IncidentReportRecord) => Promise<void> | void;
   preselectedVehicleId?: string | null;
   openNewTrigger?: boolean;
   onConsumeTriggers?: () => void;
   mobileMode?: boolean;
-  currentUserEmail?: string | null;
   onOpenOcr?: () => void;
   onOpenRules?: (vehicleId?: string) => void;
 }) {
-  const [filter, setFilter] = useState<'tutte' | 'prenotata' | 'in_corso'>('tutte');
+  const [viewTab, setViewTab] = useState<'elenco' | 'calendario' | 'attesa'>('elenco');
+  const [filter, setFilter] = useState<'tutte' | 'prenotata' | 'in_corso' | 'revisione'>('tutte');
   const [newOpen, setNewOpen] = useState(false);
+  const [slotPrefill, setSlotPrefill] = useState<{
+    vehicleId?: string;
+    start?: string;
+    end?: string;
+    destinazione?: string;
+    motivo?: string;
+    waitlistConvertId?: string;
+  } | null>(null);
   const [pickupTarget, setPickupTarget] = useState<Booking | null>(null);
   const [returnTarget, setReturnTarget] = useState<Booking | null>(null);
+  const [handoverTarget, setHandoverTarget] = useState<{ booking: Booking; fase: HandoverPhase } | null>(null);
+  const [sheetTarget, setSheetTarget] = useState<Booking | null>(null);
   const [reportTarget, setReportTarget] = useState<Booking | null>(null);
+  const [structuredReportOpen, setStructuredReportOpen] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<Booking | null>(null);
   const [detailTarget, setDetailTarget] = useState<Booking | null>(null);
+  const [policyOpen, setPolicyOpen] = useState(false);
 
   React.useEffect(() => {
     if (canEdit && (openNewTrigger || preselectedVehicleId)) {
+      setSlotPrefill(preselectedVehicleId ? { vehicleId: preselectedVehicleId } : null);
       setNewOpen(true);
       onConsumeTriggers?.();
     }
@@ -184,16 +297,41 @@ export function BookingsView({
     () =>
       bookings
         .filter((b) => {
-          if (b.stato !== 'prenotata' && b.stato !== 'in_corso') return false;
-          if (filter !== 'tutte' && b.stato !== filter) return false;
+          if (!ACTIVE_BOOKING_STATUSES.has(b.stato)) return false;
+          if (filter === 'prenotata' && b.stato !== 'prenotata') return false;
+          if (filter === 'in_corso' && b.stato !== 'in_corso') return false;
+          if (
+            filter === 'revisione' &&
+            b.stato !== 'in_revisione' &&
+            b.stato !== 'in_attesa_approvazione'
+          ) {
+            return false;
+          }
           return true;
         })
         .sort((a, b) => a.dataInizio.localeCompare(b.dataInizio)),
     [bookings, filter],
   );
 
+  const countAllActive = bookings.filter((b) => ACTIVE_BOOKING_STATUSES.has(b.stato)).length;
   const countPrenotata = bookings.filter((b) => b.stato === 'prenotata').length;
   const countInCorso = bookings.filter((b) => b.stato === 'in_corso').length;
+  const countRevisione = bookings.filter(
+    (b) => b.stato === 'in_revisione' || b.stato === 'in_attesa_approvazione',
+  ).length;
+  const activeWaitlistCount = waitlist.filter(
+    (w) => w.stato === 'in_attesa' || w.stato === 'promossa',
+  ).length;
+
+  const openStartHandover = (booking: Booking, fase: HandoverPhase) => {
+    if (onHandoverComplete && currentUserId) {
+      setHandoverTarget({ booking, fase });
+    } else if (fase === 'ritiro') {
+      setPickupTarget(booking);
+    } else {
+      setReturnTarget(booking);
+    }
+  };
 
   return (
     <div className={mobileMode ? 'space-y-4 pb-24' : 'space-y-6'}>
@@ -202,33 +340,64 @@ export function BookingsView({
           <div className="grid grid-cols-3 p-1 bg-[#eceff3] rounded-xl gap-1">
             <button
               type="button"
-              onClick={() => setFilter('tutte')}
-              className={`py-2.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                filter === 'tutte' ? 'bg-white text-[#0c1e35] shadow-sm' : 'text-[#5b6472]'
+              onClick={() => setViewTab('elenco')}
+              className={`py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                viewTab === 'elenco' ? 'bg-white text-[#0c1e35] shadow-sm' : 'text-[#5b6472]'
               }`}
             >
-              Tutte ({countPrenotata + countInCorso})
+              Elenco ({countAllActive})
             </button>
             <button
               type="button"
-              onClick={() => setFilter('prenotata')}
-              className={`py-2.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                filter === 'prenotata' ? 'bg-white text-[#0c1e35] shadow-sm' : 'text-[#5b6472]'
+              onClick={() => setViewTab('calendario')}
+              className={`py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                viewTab === 'calendario' ? 'bg-white text-[#0c1e35] shadow-sm' : 'text-[#5b6472]'
               }`}
             >
-              Ritiri ({countPrenotata})
+              Calendario
             </button>
             <button
               type="button"
-              onClick={() => setFilter('in_corso')}
-              className={`py-2.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                filter === 'in_corso' ? 'bg-white text-[#0c1e35] shadow-sm' : 'text-[#5b6472]'
+              onClick={() => setViewTab('attesa')}
+              className={`py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                viewTab === 'attesa' ? 'bg-white text-[#0c1e35] shadow-sm' : 'text-[#5b6472]'
               }`}
             >
-              In corso ({countInCorso})
+              Attesa ({activeWaitlistCount})
             </button>
           </div>
-          {onOpenOcr || onOpenRules ? (
+          {viewTab === 'elenco' ? (
+            <div className="grid grid-cols-3 p-1 bg-[#eceff3] rounded-xl gap-1">
+              <button
+                type="button"
+                onClick={() => setFilter('tutte')}
+                className={`py-2 text-[11px] font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                  filter === 'tutte' ? 'bg-white text-[#0c1e35] shadow-sm' : 'text-[#5b6472]'
+                }`}
+              >
+                Tutte ({countAllActive})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilter('prenotata')}
+                className={`py-2 text-[11px] font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                  filter === 'prenotata' ? 'bg-white text-[#0c1e35] shadow-sm' : 'text-[#5b6472]'
+                }`}
+              >
+                Ritiri ({countPrenotata})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilter('in_corso')}
+                className={`py-2 text-[11px] font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                  filter === 'in_corso' ? 'bg-white text-[#0c1e35] shadow-sm' : 'text-[#5b6472]'
+                }`}
+              >
+                In corso ({countInCorso})
+              </button>
+            </div>
+          ) : null}
+          {onOpenOcr || onOpenRules || onSubmitIncidentReport ? (
             <div className="grid grid-cols-2 gap-2">
               {onOpenOcr && canEdit ? (
                 <button
@@ -240,11 +409,21 @@ export function BookingsView({
                   Scansiona ricevuta
                 </button>
               ) : null}
+              {onSubmitIncidentReport && canEdit ? (
+                <button
+                  type="button"
+                  onClick={() => setStructuredReportOpen(true)}
+                  className={`${btnSecondaryClass} min-h-[42px] text-xs justify-center`}
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 text-[#b91c1c]" />
+                  Segnala guasto
+                </button>
+              ) : null}
               {onOpenRules ? (
                 <button
                   type="button"
                   onClick={() => onOpenRules()}
-                  className={`${btnSecondaryClass} min-h-[42px] text-xs justify-center`}
+                  className={`${btnSecondaryClass} min-h-[42px] text-xs justify-center col-span-2`}
                 >
                   <ShieldAlert className="w-3.5 h-3.5 text-[#b45309]" />
                   Regole &amp; Sinistri
@@ -255,14 +434,30 @@ export function BookingsView({
         </div>
       ) : (
         <>
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
             <div>
               <h2 className="text-2xl font-bold tracking-tight text-[#111827]">Prenotazioni</h2>
               <p className="text-sm text-[#5b6472] mt-1">
-                Ciclo completo: prenotazione, ritiro con foto, segnalazioni in corso e consegna con calcolo km ACI.
+                Prenotazione intelligente, calendario live, check-in/check-out digitale immutabile e lista d’attesa.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {isManagerOrAdmin && onSavePolicy ? (
+                <button type="button" onClick={() => setPolicyOpen(true)} className={btnSecondaryClass}>
+                  <Settings2 className="w-4 h-4" />
+                  Workflow
+                </button>
+              ) : null}
+              {onSubmitIncidentReport && canEdit ? (
+                <button
+                  type="button"
+                  onClick={() => setStructuredReportOpen(true)}
+                  className={btnSecondaryClass}
+                >
+                  <AlertTriangle className="w-4 h-4 text-[#b91c1c]" />
+                  Segnala guasto
+                </button>
+              ) : null}
               {onOpenRules ? (
                 <button type="button" onClick={() => onOpenRules()} className={btnSecondaryClass}>
                   <ShieldAlert className="w-4 h-4 text-[#b45309]" />
@@ -276,7 +471,14 @@ export function BookingsView({
                 </button>
               ) : null}
               {canEdit ? (
-                <button type="button" onClick={() => setNewOpen(true)} className={btnPrimaryClass}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSlotPrefill(null);
+                    setNewOpen(true);
+                  }}
+                  className={btnPrimaryClass}
+                >
                   <Plus className="w-4 h-4" />
                   Nuova prenotazione
                 </button>
@@ -284,40 +486,89 @@ export function BookingsView({
             </div>
           </div>
 
-          {/* Filter segmented control */}
-          <div className="inline-flex items-center p-1 bg-[#eceff3] rounded-lg">
-            <button
-              type="button"
-              onClick={() => setFilter('tutte')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                filter === 'tutte' ? 'bg-white text-[#111827] shadow-sm' : 'text-[#5b6472] hover:text-[#111827]'
-              }`}
-            >
-              Tutte ({countPrenotata + countInCorso})
-            </button>
-            <button
-              type="button"
-              onClick={() => setFilter('prenotata')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                filter === 'prenotata' ? 'bg-white text-[#111827] shadow-sm' : 'text-[#5b6472] hover:text-[#111827]'
-              }`}
-            >
-              Da ritirare ({countPrenotata})
-            </button>
-            <button
-              type="button"
-              onClick={() => setFilter('in_corso')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                filter === 'in_corso' ? 'bg-white text-[#111827] shadow-sm' : 'text-[#5b6472] hover:text-[#111827]'
-              }`}
-            >
-              In corso ({countInCorso})
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex items-center p-1 bg-[#eceff3] rounded-lg">
+              <button
+                type="button"
+                onClick={() => setViewTab('elenco')}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  viewTab === 'elenco' ? 'bg-white text-[#111827] shadow-sm' : 'text-[#5b6472]'
+                }`}
+              >
+                <List className="w-3.5 h-3.5" />
+                Elenco ({countAllActive})
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewTab('calendario')}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  viewTab === 'calendario' ? 'bg-white text-[#111827] shadow-sm' : 'text-[#5b6472]'
+                }`}
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                Calendario
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewTab('attesa')}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  viewTab === 'attesa' ? 'bg-white text-[#111827] shadow-sm' : 'text-[#5b6472]'
+                }`}
+              >
+                <Clock className="w-3.5 h-3.5" />
+                Lista d’attesa ({activeWaitlistCount})
+              </button>
+            </div>
+
+            {viewTab === 'elenco' ? (
+              <div className="inline-flex flex-wrap items-center p-1 bg-[#eceff3] rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setFilter('tutte')}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    filter === 'tutte' ? 'bg-white text-[#111827] shadow-sm' : 'text-[#5b6472]'
+                  }`}
+                >
+                  Tutte ({countAllActive})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilter('prenotata')}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    filter === 'prenotata' ? 'bg-white text-[#111827] shadow-sm' : 'text-[#5b6472]'
+                  }`}
+                >
+                  Da ritirare ({countPrenotata})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilter('in_corso')}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    filter === 'in_corso' ? 'bg-white text-[#111827] shadow-sm' : 'text-[#5b6472]'
+                  }`}
+                >
+                  In corso ({countInCorso})
+                </button>
+                {countRevisione > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setFilter('revisione')}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      filter === 'revisione'
+                        ? 'bg-white text-[#b91c1c] shadow-sm'
+                        : 'text-[#b91c1c]'
+                    }`}
+                  >
+                    Da approvare / revisione ({countRevisione})
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         </>
       )}
 
-      {canEdit && matchedDriver ? (
+      {canEdit && matchedDriver && viewTab === 'elenco' ? (
         <div className="bg-white border border-[#e4e7ec] rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
           <div className="min-w-0">
             <span className="font-semibold text-[#0c1e35]">
@@ -333,10 +584,116 @@ export function BookingsView({
         </div>
       ) : null}
 
-      {activeBookings.length === 0 ? (
+      {viewTab === 'calendario' ? (
+        <BookingCalendarView
+          vehicles={vehicles}
+          drivers={drivers}
+          bookings={bookings}
+          canEdit={canEdit}
+          onSelectSlotForBooking={(vehicleId, start, end) => {
+            setSlotPrefill({ vehicleId, start, end });
+            setNewOpen(true);
+          }}
+        />
+      ) : viewTab === 'attesa' ? (
+        <div className="space-y-3">
+          {waitlist.length === 0 ? (
+            <EmptyState
+              title="Lista d’attesa vuota"
+              description="Quando uno slot non è disponibile durante una prenotazione, puoi inserirti in lista d’attesa e ricevere una notifica automatica se si libera."
+            />
+          ) : (
+            <div className="space-y-3">
+              {[...waitlist]
+                .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+                .map((w) => {
+                  const v = vehicleMap.get(w.vehicleId);
+                  const tone =
+                    w.stato === 'promossa'
+                      ? 'ok'
+                      : w.stato === 'in_attesa'
+                        ? 'warn'
+                        : 'neutral';
+                  const lbl =
+                    w.stato === 'promossa'
+                      ? 'Promossa (Slot libero)'
+                      : w.stato === 'in_attesa'
+                        ? 'In attesa'
+                        : w.stato === 'convertita'
+                          ? 'Convertita'
+                          : 'Annullata';
+                  return (
+                    <article
+                      key={w.id}
+                      className="bg-white border border-[#e4e7ec] rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <StatusText label={lbl} tone={tone} />
+                          <span className="plate-text text-xs font-semibold text-[#0c1e35]">
+                            {v?.targa || 'Veicolo'}
+                          </span>
+                          <span className="text-xs text-[#5b6472]">
+                            {v ? `${v.marca} ${v.modello}` : ''}
+                          </span>
+                        </div>
+                        <p className="text-sm font-medium text-[#0c1e35]">
+                          {w.requesterName} · <span className="font-mono text-xs text-[#667085]">{w.requesterEmail}</span>
+                        </p>
+                        <p className="text-xs text-[#5b6472]">
+                          {formatDateTime(w.dataInizio)} → {formatDateTime(w.dataFine)} · {w.destinazione}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {canEdit && (w.stato === 'promossa' || (isManagerOrAdmin && w.stato === 'in_attesa')) ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSlotPrefill({
+                                vehicleId: w.vehicleId,
+                                start: w.dataInizio,
+                                end: w.dataFine,
+                                destinazione: w.destinazione,
+                                motivo: w.motivo,
+                                waitlistConvertId: w.id,
+                              });
+                              setNewOpen(true);
+                            }}
+                            className={`${btnPrimaryClass} py-1.5 px-3 text-xs`}
+                          >
+                            Converti in prenotazione
+                          </button>
+                        ) : null}
+                        {isManagerOrAdmin && w.stato === 'in_attesa' && onPromoteWaitlist ? (
+                          <button
+                            type="button"
+                            onClick={() => onPromoteWaitlist(w)}
+                            className={`${btnSecondaryClass} py-1.5 px-3 text-xs`}
+                          >
+                            Promuovi
+                          </button>
+                        ) : null}
+                        {(isManagerOrAdmin || w.ownerId === currentUserId) && onDeleteWaitlist ? (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteWaitlist(w.id)}
+                            title="Rimuovi dalla lista d'attesa"
+                            className="p-2 text-[#b91c1c] hover:bg-[#fef2f2] rounded-lg"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        ) : null}
+                      </div>
+                    </article>
+                  );
+                })}
+            </div>
+          )}
+        </div>
+      ) : activeBookings.length === 0 ? (
         <EmptyState
           title="Nessuna prenotazione attiva"
-          description="Crea una nuova prenotazione scegliendo un veicolo disponibile e un autista (verrà salvato automaticamente nell’anagrafica autisti)."
+          description="Crea una nuova prenotazione classica o usa «Trova auto per me» per abbinare il mezzo migliore."
           actionLabel={canEdit ? 'Crea prenotazione' : undefined}
           onAction={canEdit ? () => setNewOpen(true) : undefined}
         />
@@ -346,6 +703,12 @@ export function BookingsView({
             const v = vehicleMap.get(b.vehicleId);
             const d = driverMap.get(b.driverId);
             const inCorso = b.stato === 'in_corso';
+            const inAttesa = b.stato === 'in_attesa_approvazione';
+            const inRevisione = b.stato === 'in_revisione';
+            const statusMeta = bookingStatusMeta(b.stato);
+            const isLocked = Boolean(v?.safetyLock?.active);
+            const hasHandovers = handovers.some((h) => h.bookingId === b.id);
+
             return (
               <article
                 key={b.id}
@@ -364,12 +727,18 @@ export function BookingsView({
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <StatusText
-                        label={inCorso ? 'In uso' : 'Prenotata'}
-                        tone={inCorso ? 'warn' : 'info'}
-                      />
+                      <StatusText label={statusMeta.label} tone={statusMeta.tone} />
                       <span className="text-[#d0d5dd]" aria-hidden="true">·</span>
                       <span className="plate-text text-xs font-semibold text-[#111827]">{v?.targa}</span>
+                      {isLocked ? (
+                        <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#b91c1c]">
+                          <Lock className="w-3 h-3" />
+                          Blocco sicurezza
+                        </span>
+                      ) : null}
+                      {b.ricorrenzaId ? (
+                        <span className="text-[11px] font-medium text-[#667085]">· Ricorrente</span>
+                      ) : null}
                     </div>
 
                     <p className="text-sm font-semibold text-[#0c1e35] mt-0.5 truncate">
@@ -385,11 +754,22 @@ export function BookingsView({
                           Patente {d.numeroPatente} · {d.cellulare}
                         </span>
                       ) : null}
+                      {b.perContoDi ? (
+                        <span className="text-xs text-[#667085] ml-2">
+                          (per conto di {b.perContoDi})
+                        </span>
+                      ) : null}
                     </p>
 
                     <p className="text-xs text-[#5b6472] mt-1 line-clamp-2">
                       {b.destinazione} — {b.motivo}
                     </p>
+
+                    {inRevisione && b.motivoConflitto ? (
+                      <div className="mt-2 p-2.5 rounded-lg bg-[#fef2f2] border border-[#fecaca] text-xs text-[#991b1b]">
+                        <strong>Conflitto sicurezza:</strong> {b.motivoConflitto}. Il responsabile può annullare o riassegnare la prenotazione.
+                      </div>
+                    ) : null}
 
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 text-xs text-[#667085] font-mono tabular-nums">
                       <span>Dal {formatDateTime(b.dataInizio)}</span>
@@ -409,6 +789,16 @@ export function BookingsView({
                           {b.fotoRitiroIds.length} foto ritiro
                         </button>
                       ) : null}
+                      {hasHandovers ? (
+                        <button
+                          type="button"
+                          onClick={() => setSheetTarget(b)}
+                          className="inline-flex items-center gap-1 text-[#15803d] hover:underline font-sans font-medium"
+                        >
+                          <FileCheck2 className="w-3.5 h-3.5" />
+                          Scheda digitale
+                        </button>
+                      ) : null}
                     </div>
                   </div>
                 </div>
@@ -421,12 +811,47 @@ export function BookingsView({
                         : 'flex flex-wrap items-center gap-2 shrink-0 border-t lg:border-t-0 pt-3 lg:pt-0 border-[#e4e7ec]'
                     }
                   >
-                    {!inCorso ? (
+                    {inAttesa ? (
+                      <>
+                        {isManagerOrAdmin && onApproveBooking ? (
+                          <button
+                            type="button"
+                            onClick={() => onApproveBooking(b)}
+                            className={`${btnPrimaryClass} ${mobileMode ? 'min-h-[44px] w-full justify-center' : ''}`}
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                            Approva
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isManagerOrAdmin && onRejectBooking
+                              ? onRejectBooking(b)
+                              : setCancelTarget(b)
+                          }
+                          className={`${btnSecondaryClass} ${mobileMode ? 'min-h-[44px] w-full justify-center' : ''}`}
+                        >
+                          <XCircle className="w-4 h-4 text-[#b91c1c]" />
+                          {isManagerOrAdmin ? 'Rifiuta' : 'Annulla'}
+                        </button>
+                      </>
+                    ) : inRevisione ? (
+                      <button
+                        type="button"
+                        onClick={() => setCancelTarget(b)}
+                        className={`${btnSecondaryClass} ${mobileMode ? 'col-span-2 min-h-[44px] w-full justify-center' : ''}`}
+                      >
+                        Annulla prenotazione
+                      </button>
+                    ) : !inCorso ? (
                       <>
                         <button
                           type="button"
-                          onClick={() => setPickupTarget(b)}
-                          className={`${btnPrimaryClass} ${mobileMode ? 'min-h-[44px] w-full justify-center' : ''}`}
+                          disabled={isLocked}
+                          onClick={() => openStartHandover(b, 'ritiro')}
+                          title={isLocked ? 'Veicolo bloccato per sicurezza' : 'Registra ritiro digitale'}
+                          className={`${btnPrimaryClass} disabled:opacity-50 ${mobileMode ? 'min-h-[44px] w-full justify-center' : ''}`}
                         >
                           <Play className="w-3.5 h-3.5" />
                           Registra ritiro
@@ -443,7 +868,11 @@ export function BookingsView({
                       <>
                         <button
                           type="button"
-                          onClick={() => setReportTarget(b)}
+                          onClick={() =>
+                            onSubmitIncidentReport
+                              ? setStructuredReportOpen(true)
+                              : setReportTarget(b)
+                          }
                           className={`${btnSecondaryClass} ${mobileMode ? 'min-h-[44px] w-full justify-center' : ''}`}
                         >
                           <AlertTriangle className="w-3.5 h-3.5 text-[#b45309]" />
@@ -451,7 +880,7 @@ export function BookingsView({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setReturnTarget(b)}
+                          onClick={() => openStartHandover(b, 'consegna')}
                           className={`${btnPrimaryClass} ${mobileMode ? 'min-h-[44px] w-full justify-center' : ''}`}
                         >
                           <CheckCircle2 className="w-4 h-4" />
@@ -471,7 +900,10 @@ export function BookingsView({
         <div className="fixed inset-x-0 bottom-0 z-20 bg-white/95 backdrop-blur border-t border-[#e4e7ec] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <button
             type="button"
-            onClick={() => setNewOpen(true)}
+            onClick={() => {
+              setSlotPrefill(null);
+              setNewOpen(true);
+            }}
             className={`${btnPrimaryClass} w-full min-h-[48px] text-sm font-semibold justify-center rounded-xl`}
           >
             <Plus className="w-4 h-4" />
@@ -480,22 +912,83 @@ export function BookingsView({
         </div>
       ) : null}
 
-      {/* New booking modal */}
+      {/* New Smart Booking Modal */}
       <NewBookingModal
         open={newOpen}
         vehicles={vehicles}
         drivers={drivers}
-        preselectedVehicleId={preselectedVehicleId}
+        bookings={bookings}
+        operatingSites={operatingSites}
+        bookingPolicy={bookingPolicy}
+        isManagerOrAdmin={isManagerOrAdmin}
+        prefill={slotPrefill}
+        currentUserId={currentUserId}
         currentUserEmail={currentUserEmail}
         matchedDriver={matchedDriver}
-        onClose={() => setNewOpen(false)}
-        onCreate={(booking, newDriver) => {
-          onCreateBooking(booking, newDriver);
+        onClose={() => {
           setNewOpen(false);
+          setSlotPrefill(null);
         }}
+        onCreate={async (createdList, newDriver, waitlistConvertId) => {
+          if (onCreateBookingsBatch) {
+            await onCreateBookingsBatch(createdList, newDriver);
+          } else {
+            onCreateBooking(createdList[0], newDriver);
+          }
+          if (waitlistConvertId && onDeleteWaitlist) {
+            // Best-effort mark converted is handled in App if desired, fallback quiet
+          }
+          setNewOpen(false);
+          setSlotPrefill(null);
+        }}
+        onJoinWaitlist={onJoinWaitlist}
       />
 
-      {/* Pickup modal */}
+      {/* Digital Check-in / Check-out Wizard */}
+      {onHandoverComplete && currentUserId ? (
+        <HandoverModal
+          open={Boolean(handoverTarget)}
+          fase={handoverTarget?.fase || 'ritiro'}
+          booking={handoverTarget?.booking || null}
+          vehicle={handoverTarget ? vehicleMap.get(handoverTarget.booking.vehicleId) : undefined}
+          driver={handoverTarget ? driverMap.get(handoverTarget.booking.driverId) : undefined}
+          ownerId={currentUserId}
+          onClose={() => setHandoverTarget(null)}
+          onComplete={async (params) => {
+            await onHandoverComplete(params);
+            setHandoverTarget(null);
+          }}
+        />
+      ) : null}
+
+      {/* Immutable Usage Sheet viewer */}
+      <UsageSheetModal
+        open={Boolean(sheetTarget)}
+        booking={sheetTarget}
+        vehicle={sheetTarget ? vehicleMap.get(sheetTarget.vehicleId) : undefined}
+        driver={sheetTarget ? driverMap.get(sheetTarget.driverId) : undefined}
+        handovers={handovers}
+        onClose={() => setSheetTarget(null)}
+      />
+
+      {/* Structured Incident Report Modal (accessible from smartphone/bookings too) */}
+      {onSubmitIncidentReport ? (
+        <NewIncidentReportModal
+          open={structuredReportOpen}
+          vehicles={vehicles}
+          drivers={drivers}
+          bookings={bookings}
+          operatingSites={operatingSites}
+          ownerId={currentUserId}
+          userEmail={currentUserEmail}
+          defaultDriverId={matchedDriver?.id}
+          onClose={() => setStructuredReportOpen(false)}
+          onSubmit={onSubmitIncidentReport}
+          onOpenRules={onOpenRules}
+        />
+      ) : null}
+
+      {/* Legacy fallback Pickup modal */}
       <PickupModal
         open={Boolean(pickupTarget)}
         booking={pickupTarget}
@@ -509,7 +1002,7 @@ export function BookingsView({
         }}
       />
 
-      {/* Return modal */}
+      {/* Legacy fallback Return modal */}
       <ReturnModal
         open={Boolean(returnTarget)}
         booking={returnTarget}
@@ -534,6 +1027,19 @@ export function BookingsView({
           setReportTarget(null);
         }}
       />
+
+      {/* Booking Policy Config Modal */}
+      {onSavePolicy ? (
+        <BookingPolicyModal
+          open={policyOpen}
+          policy={bookingPolicy}
+          onClose={() => setPolicyOpen(false)}
+          onSave={async (next) => {
+            await onSavePolicy(next);
+            setPolicyOpen(false);
+          }}
+        />
+      ) : null}
 
       {/* Photos detail modal */}
       <Modal
@@ -578,7 +1084,7 @@ export function BookingsView({
       <ConfirmDialog
         open={Boolean(cancelTarget)}
         title="Annulla prenotazione"
-        description="La prenotazione verrà spostata nello storico con stato Annullata e il veicolo tornerà subito disponibile."
+        description="La prenotazione verrà spostata nello storico con stato Annullata, gli slot verranno liberati e l'eventuale prima richiesta compatibile in lista d'attesa sarà promossa."
         confirmLabel="Annulla prenotazione"
         danger
         onCancel={() => setCancelTarget(null)}
@@ -597,35 +1103,50 @@ function NewBookingModal({
   open,
   vehicles,
   drivers,
-  preselectedVehicleId,
+  bookings,
+  operatingSites,
+  bookingPolicy,
+  isManagerOrAdmin,
+  prefill,
+  currentUserId,
   currentUserEmail,
   matchedDriver,
   onClose,
   onCreate,
+  onJoinWaitlist,
 }: {
   open: boolean;
   vehicles: Vehicle[];
   drivers: Driver[];
-  preselectedVehicleId?: string | null;
+  bookings: Booking[];
+  operatingSites: OperatingSite[];
+  bookingPolicy: BookingPolicy;
+  isManagerOrAdmin: boolean;
+  prefill?: {
+    vehicleId?: string;
+    start?: string;
+    end?: string;
+    destinazione?: string;
+    motivo?: string;
+    waitlistConvertId?: string;
+  } | null;
+  currentUserId: string;
   currentUserEmail?: string | null;
   matchedDriver?: Driver;
   onClose: () => void;
-  onCreate: (booking: Booking, newDriver?: Driver) => void;
+  onCreate: (
+    bookings: Booking[],
+    newDriver?: Driver,
+    waitlistConvertId?: string,
+  ) => Promise<void> | void;
+  onJoinWaitlist?: (entry: Omit<BookingWaitlistEntry, 'id' | 'createdAt' | 'stato'>) => Promise<void> | void;
 }) {
-  const availableVehicles = useMemo(
-    () => vehicles.filter((v) => v.stato === 'disponibile'),
-    [vehicles],
-  );
-  const workshopVehicles = useMemo(
-    () => vehicles.filter((v) => v.stato === 'manutenzione'),
-    [vehicles],
-  );
-
+  const [bookingMode, setBookingMode] = useState<'classica' | 'smart'>('classica');
   const [vehicleId, setVehicleId] = useState('');
   const [driverMode, setDriverMode] = useState<'esistente' | 'nuovo'>('esistente');
   const [driverId, setDriverId] = useState('');
 
-  // Campi autista (precompilati automaticamente se l'account esiste in Autisti)
+  // Campi autista
   const [nome, setNome] = useState('');
   const [cognome, setCognome] = useState('');
   const [numeroPatente, setNumeroPatente] = useState('');
@@ -635,24 +1156,57 @@ function NewBookingModal({
   const [email, setEmail] = useState('');
   const [azienda, setAzienda] = useState('');
 
+  // Slot & ricorrenza
   const [dataInizio, setDataInizio] = useState(nowDateTimeLocal());
   const [dataFine, setDataFine] = useState(nowDateTimeLocal());
+  const [ricorrenza, setRicorrenza] = useState<RecurrenceFrequency>('nessuna');
+  const [occorrenze, setOccorrenze] = useState(2);
   const [destinazione, setDestinazione] = useState('');
   const [motivo, setMotivo] = useState('');
+  const [perContoDi, setPerContoDi] = useState('');
+
+  // Filtri Smart Match
+  const [passengers, setPassengers] = useState(2);
+  const [cargoNeed, setCargoNeed] = useState<'nessuno' | 'bagagli' | 'attrezzature' | 'carico_ingombrante'>('bagagli');
+  const [usageType, setUsageType] = useState<'urbano' | 'extraurbano' | 'lunga_distanza' | 'trasporto_merci'>('extraurbano');
+  const [preferredSiteId, setPreferredSiteId] = useState('');
+  const [preferredCategory, setPreferredCategory] = useState<VehicleCategory | 'tutte'>('tutte');
+  const [preferredFuel, setPreferredFuel] = useState<FuelType | 'tutte'>('tutte');
+
+  const [submitting, setSubmitting] = useState(false);
+  const [waitlistBusy, setWaitlistBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const selectedDriver = useMemo(
-    () => drivers.find((d) => d.id === driverId),
-    [drivers, driverId],
+  const selectedDriver = useMemo(() => drivers.find((d) => d.id === driverId), [drivers, driverId]);
+  const selectedVehicle = useMemo(() => vehicles.find((v) => v.id === vehicleId), [vehicles, vehicleId]);
+
+  const activeVehicles = useMemo(
+    () => vehicles.filter((v) => v.stato !== 'dismesso'),
+    [vehicles],
   );
 
   React.useEffect(() => {
     if (!open) return;
+    const start = new Date();
+    start.setHours(start.getHours() + 1, 0, 0, 0);
+    const end = new Date(start.getTime() + 4 * 60 * 60 * 1000);
+    setDataInizio(prefill?.start || toLocalDateTimeString(start));
+    setDataFine(prefill?.end || toLocalDateTimeString(end));
+    setRicorrenza('nessuna');
+    setOccorrenze(2);
+    setDestinazione(prefill?.destinazione || '');
+    setMotivo(prefill?.motivo || '');
+    setPerContoDi('');
+    setBookingMode('classica');
+
     const defaultVeh =
-      preselectedVehicleId && availableVehicles.some((v) => v.id === preselectedVehicleId)
-        ? preselectedVehicleId
-        : availableVehicles[0]?.id || '';
+      (prefill?.vehicleId && activeVehicles.some((v) => v.id === prefill.vehicleId)
+        ? prefill.vehicleId
+        : activeVehicles.find((v) => v.stato === 'disponibile' && !v.safetyLock?.active)?.id) ||
+      activeVehicles[0]?.id ||
+      '';
     setVehicleId(defaultVeh);
+
     if (matchedDriver) {
       setDriverMode('esistente');
       setDriverId(matchedDriver.id);
@@ -676,21 +1230,96 @@ function NewBookingModal({
       setEmail((currentUserEmail || '').trim().toLowerCase());
       setAzienda('');
     }
-    const start = new Date();
-    start.setHours(start.getHours() + 1, 0, 0, 0);
-    const end = new Date(start.getTime() + 4 * 60 * 60 * 1000);
-    const toLocal = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-    setDataInizio(toLocal(start));
-    setDataFine(toLocal(end));
-    setDestinazione('');
-    setMotivo('');
     setError('');
-  }, [open, preselectedVehicleId, availableVehicles, drivers, matchedDriver, currentUserEmail]);
+    setSubmitting(false);
+    setWaitlistBusy(false);
+  }, [open, prefill, activeVehicles, drivers, matchedDriver, currentUserEmail]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const smartResults = useMemo(() => {
+    if (bookingMode !== 'smart') return [];
+    return rankVehiclesForSmartMatch(vehicles, bookings, operatingSites, {
+      start: dataInizio,
+      end: dataFine,
+      passengers,
+      cargoNeed,
+      usageType,
+      preferredSiteId: preferredSiteId || undefined,
+      preferredCategory,
+      preferredFuel,
+    });
+  }, [
+    bookingMode,
+    vehicles,
+    bookings,
+    operatingSites,
+    dataInizio,
+    dataFine,
+    passengers,
+    cargoNeed,
+    usageType,
+    preferredSiteId,
+    preferredCategory,
+    preferredFuel,
+  ]);
+
+  const plannedSlots = useMemo(
+    () => generateRecurringSlots(dataInizio, dataFine, ricorrenza, occorrenze),
+    [dataInizio, dataFine, ricorrenza, occorrenze],
+  );
+
+  const slotConflictInfo = useMemo(() => {
+    if (!selectedVehicle || dataFine <= dataInizio) return null;
+    for (const s of plannedSlots) {
+      const check = isVehicleAvailableForSlot(selectedVehicle, s.start, s.end, bookings);
+      if (!check.available) {
+        return { slot: s, reason: check.reason || 'Slot occupato' };
+      }
+    }
+    return null;
+  }, [selectedVehicle, plannedSlots, bookings, dataInizio, dataFine]);
+
+  const approvalCheck = useMemo(() => {
+    if (!selectedVehicle) return { requiresApproval: false };
+    return shouldRequireApproval(
+      selectedVehicle,
+      dataInizio,
+      dataFine,
+      bookingPolicy,
+      isManagerOrAdmin,
+    );
+  }, [selectedVehicle, dataInizio, dataFine, bookingPolicy, isManagerOrAdmin]);
+
+  const handleWaitlistClick = async () => {
+    if (!onJoinWaitlist || !vehicleId) return;
+    setError('');
+    setWaitlistBusy(true);
+    try {
+      await onJoinWaitlist({
+        ownerId: currentUserId,
+        requesterEmail: (selectedDriver?.email || currentUserEmail || '').trim().toLowerCase(),
+        requesterName: selectedDriver
+          ? `${selectedDriver.nome} ${selectedDriver.cognome}`
+          : currentUserEmail || 'Utente',
+        vehicleId,
+        driverId: selectedDriver?.id,
+        dataInizio,
+        dataFine,
+        destinazione: destinazione.trim() || 'Destinazione',
+        motivo: motivo.trim() || 'Richiesta da lista d’attesa',
+        passeggeri: passengers,
+      });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Errore inserimento lista d’attesa.');
+    } finally {
+      setWaitlistBusy(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!vehicleId) {
-      setError('Nessun veicolo disponibile selezionato.');
+    if (!vehicleId || !selectedVehicle) {
+      setError('Nessun veicolo selezionato.');
       return;
     }
     if (!destinazione.trim()) {
@@ -728,22 +1357,41 @@ function NewBookingModal({
       return;
     }
 
-    onCreate(
-      {
-        id: createId('bkg'),
-        vehicleId,
-        driverId: finalDriverId,
-        dataInizio,
-        dataFine,
-        destinazione: destinazione.trim(),
-        motivo: motivo.trim() || 'Trasferta aziendale',
-        stato: 'prenotata',
-        fotoRitiroIds: [],
-        fotoConsegnaIds: [],
-        createdAt: new Date().toISOString(),
-      },
-      newDriver,
-    );
+    const ricorrenzaId = plannedSlots.length > 1 ? createId('rec') : undefined;
+    const statusToSet: Booking['stato'] = approvalCheck.requiresApproval
+      ? 'in_attesa_approvazione'
+      : 'prenotata';
+    const nowIso = new Date().toISOString();
+
+    const list: Booking[] = plannedSlots.map((slot) => ({
+      id: createId('bkg'),
+      ownerId: currentUserId,
+      vehicleId,
+      driverId: finalDriverId,
+      dataInizio: slot.start,
+      dataFine: slot.end,
+      destinazione: destinazione.trim(),
+      motivo: motivo.trim() || 'Trasferta aziendale',
+      stato: statusToSet,
+      fotoRitiroIds: [],
+      fotoConsegnaIds: [],
+      ricorrenzaId,
+      creataDaEmail: currentUserEmail?.toLowerCase(),
+      perContoDi: isManagerOrAdmin && perContoDi.trim() ? perContoDi.trim() : undefined,
+      motivoApprovazione: approvalCheck.reason,
+      passeggeri: passengers,
+      createdAt: nowIso,
+    }));
+
+    setError('');
+    setSubmitting(true);
+    try {
+      await onCreate(list, newDriver, prefill?.waitlistConvertId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Errore creazione prenotazione.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -751,21 +1399,39 @@ function NewBookingModal({
       open={open}
       onClose={onClose}
       title="Nuova prenotazione veicolo"
-      subtitle="I nuovi autisti inseriti qui vengono salvati automaticamente nella sezione Autisti."
+      subtitle="Scegli un mezzo dalla lista classica oppure usa «Trova auto per me» per trovare la soluzione migliore."
       size="lg"
       footer={
         <>
           <button type="button" onClick={onClose} className={btnSecondaryClass}>
             Annulla
           </button>
-          <button
-            type="submit"
-            form="new-booking-form"
-            disabled={availableVehicles.length === 0}
-            className={btnPrimaryClass}
-          >
-            Conferma prenotazione
-          </button>
+          {slotConflictInfo && onJoinWaitlist && !selectedVehicle?.safetyLock?.active ? (
+            <button
+              type="button"
+              disabled={waitlistBusy}
+              onClick={handleWaitlistClick}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-[#b45309] hover:bg-[#92400e] rounded-lg"
+            >
+              <Clock className="w-4 h-4" />
+              {waitlistBusy ? 'Invio...' : 'Entra in lista d’attesa'}
+            </button>
+          ) : (
+            <button
+              type="submit"
+              form="new-booking-form"
+              disabled={submitting || !vehicleId || Boolean(slotConflictInfo)}
+              className={btnPrimaryClass}
+            >
+              {submitting
+                ? 'Salvataggio...'
+                : approvalCheck.requiresApproval
+                  ? 'Invia richiesta approvazione'
+                  : plannedSlots.length > 1
+                    ? `Conferma ${plannedSlots.length} prenotazioni`
+                    : 'Conferma prenotazione'}
+            </button>
+          )}
         </>
       }
     >
@@ -776,27 +1442,235 @@ function NewBookingModal({
           </div>
         ) : null}
 
-        <Field label="Veicolo disponibile" required>
-          {availableVehicles.length === 0 ? (
-            <p className="text-sm text-[#b91c1c]">
-              Al momento non ci sono veicoli con stato Disponibile.
-            </p>
-          ) : (
-            <select value={vehicleId} onChange={(e) => setVehicleId(e.target.value)} className={inputClass}>
-              {availableVehicles.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.targa} — {v.marca} {v.modello} ({v.alimentazione}, {v.sede})
-                </option>
-              ))}
+        {/* Mode toggle */}
+        <div className="grid grid-cols-2 p-1 bg-[#eceff3] rounded-xl gap-1">
+          <button
+            type="button"
+            onClick={() => setBookingMode('classica')}
+            className={`py-2 text-xs font-semibold rounded-lg transition-colors ${
+              bookingMode === 'classica' ? 'bg-white text-[#0c1e35] shadow-sm' : 'text-[#5b6472]'
+            }`}
+          >
+            Prenotazione classica
+          </button>
+          <button
+            type="button"
+            onClick={() => setBookingMode('smart')}
+            className={`py-2 text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors ${
+              bookingMode === 'smart' ? 'bg-white text-[#0b63e5] shadow-sm' : 'text-[#5b6472]'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            Trova auto per me
+          </button>
+        </div>
+
+        {/* Date/time & recurrence */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <Field label="Ritiro previsto" required>
+            <input
+              type="datetime-local"
+              value={dataInizio}
+              onChange={(e) => setDataInizio(e.target.value)}
+              className={`${inputClass} font-mono tabular-nums`}
+            />
+          </Field>
+          <Field label="Consegna prevista" required>
+            <input
+              type="datetime-local"
+              value={dataFine}
+              onChange={(e) => setDataFine(e.target.value)}
+              className={`${inputClass} font-mono tabular-nums`}
+            />
+          </Field>
+          <Field label="Ricorrenza">
+            <select
+              value={ricorrenza}
+              onChange={(e) => setRicorrenza(e.target.value as RecurrenceFrequency)}
+              className={inputClass}
+            >
+              <option value="nessuna">Singola (non ricorrente)</option>
+              <option value="giornaliera">Giornaliera</option>
+              <option value="settimanale">Settimanale</option>
+              <option value="bisettimanale">Bisettimanale</option>
             </select>
-          )}
-          {workshopVehicles.length > 0 ? (
-            <p className="text-[11px] text-[#b45309] mt-1.5">
-              Non prenotabili (in officina / fermo macchina):{' '}
-              {workshopVehicles.map((v) => `${v.targa} (${v.marca} ${v.modello})`).join(', ')}.
-            </p>
+          </Field>
+          {ricorrenza !== 'nessuna' ? (
+            <Field label="Numero occorrenze (max 12)">
+              <input
+                type="number"
+                min={2}
+                max={12}
+                value={occorrenze}
+                onChange={(e) => setOccorrenze(Math.max(2, Math.min(12, Number(e.target.value) || 2)))}
+                className={`${inputClass} font-mono tabular-nums`}
+              />
+            </Field>
           ) : null}
-        </Field>
+        </div>
+
+        {bookingMode === 'smart' ? (
+          <div className="space-y-4 p-4 rounded-xl bg-[#fafbfc] border border-[#e4e7ec]">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <Field label="Passeggeri">
+                <input
+                  type="number"
+                  min={1}
+                  max={9}
+                  value={passengers}
+                  onChange={(e) => setPassengers(Math.max(1, Math.min(9, Number(e.target.value) || 1)))}
+                  className={inputClass}
+                />
+              </Field>
+              <Field label="Esigenza carico">
+                <select
+                  value={cargoNeed}
+                  onChange={(e) =>
+                    setCargoNeed(
+                      e.target.value as 'nessuno' | 'bagagli' | 'attrezzature' | 'carico_ingombrante',
+                    )
+                  }
+                  className={inputClass}
+                >
+                  <option value="nessuno">Solo persone</option>
+                  <option value="bagagli">Bagagli standard</option>
+                  <option value="attrezzature">Attrezzature lavoro</option>
+                  <option value="carico_ingombrante">Carico ingombrante</option>
+                </select>
+              </Field>
+              <Field label="Tipo utilizzo">
+                <select
+                  value={usageType}
+                  onChange={(e) =>
+                    setUsageType(
+                      e.target.value as 'urbano' | 'extraurbano' | 'lunga_distanza' | 'trasporto_merci',
+                    )
+                  }
+                  className={inputClass}
+                >
+                  <option value="urbano">Urbano / ZTL</option>
+                  <option value="extraurbano">Extraurbano</option>
+                  <option value="lunga_distanza">Lunga distanza</option>
+                  <option value="trasporto_merci">Trasporto merci</option>
+                </select>
+              </Field>
+              <Field label="Sede operativa">
+                <select
+                  value={preferredSiteId}
+                  onChange={(e) => setPreferredSiteId(e.target.value)}
+                  className={inputClass}
+                >
+                  <option value="">Qualsiasi sede</option>
+                  {operatingSites
+                    .filter((s) => s.attiva)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.nome} ({s.paese})
+                      </option>
+                    ))}
+                </select>
+              </Field>
+              <Field label="Categoria">
+                <select
+                  value={preferredCategory}
+                  onChange={(e) => setPreferredCategory(e.target.value as VehicleCategory | 'tutte')}
+                  className={inputClass}
+                >
+                  <option value="tutte">Tutte</option>
+                  {ALL_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Alimentazione">
+                <select
+                  value={preferredFuel}
+                  onChange={(e) => setPreferredFuel(e.target.value as FuelType | 'tutte')}
+                  className={inputClass}
+                >
+                  <option value="tutte">Tutte</option>
+                  {ALL_FUELS.map((f) => (
+                    <option key={f} value={f}>
+                      {f}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+
+            <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+              {smartResults.map((res) => {
+                const isSelected = vehicleId === res.vehicle.id;
+                return (
+                  <button
+                    key={res.vehicle.id}
+                    type="button"
+                    onClick={() => setVehicleId(res.vehicle.id)}
+                    className={`w-full text-left p-3 rounded-xl border transition-colors ${
+                      isSelected
+                        ? 'border-[#0b63e5] bg-[#eff4ff]'
+                        : 'border-[#e4e7ec] bg-white hover:border-[#cbd5e1]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-sm text-[#0c1e35]">
+                        {res.vehicle.marca} {res.vehicle.modello}{' '}
+                        <span className="plate-text text-xs text-[#667085]">{res.vehicle.targa}</span>
+                      </span>
+                      <span
+                        className={`text-[11px] font-semibold ${
+                          res.available ? 'text-[#15803d]' : 'text-[#b91c1c]'
+                        }`}
+                      >
+                        {res.available ? `Idoneo · ${res.score}/100` : res.unavailableReason}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#5b6472] mt-1">
+                      {res.siteLabel} · {res.vehicle.categoria} · {res.vehicle.alimentazione} · {res.vehicle.posti} posti
+                      {res.reasons.length ? ` · ${res.reasons.join(' · ')}` : ''}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <Field label="Veicolo" required>
+            <select
+              value={vehicleId}
+              onChange={(e) => setVehicleId(e.target.value)}
+              className={inputClass}
+            >
+              {activeVehicles.map((v) => {
+                const check = isVehicleAvailableForSlot(v, dataInizio, dataFine, bookings);
+                return (
+                  <option key={v.id} value={v.id}>
+                    {v.targa} — {v.marca} {v.modello} ({v.alimentazione}, {v.sede})
+                    {check.available ? '' : ` · [NON DISP: ${check.reason}]`}
+                  </option>
+                );
+              })}
+            </select>
+          </Field>
+        )}
+
+        {slotConflictInfo ? (
+          <div className="p-3 rounded-lg bg-[#fffbeb] border border-[#fde68a] text-xs text-[#92400e]">
+            <strong>Attenzione disponibilità:</strong> {slotConflictInfo.reason} sul periodo{' '}
+            {formatDateTime(slotConflictInfo.slot.start)} – {formatDateTime(slotConflictInfo.slot.end)}.
+            {onJoinWaitlist && !selectedVehicle?.safetyLock?.active
+              ? ' Puoi inserirti in lista d’attesa con il pulsante qui sotto.'
+              : ' Scegli un altro veicolo o un altro orario.'}
+          </div>
+        ) : null}
+
+        {approvalCheck.requiresApproval ? (
+          <div className="p-3 rounded-lg bg-[#f3e8ff] border border-[#d8b4fe] text-xs text-[#6b21a8]">
+            <strong>Approvazione richiesta:</strong> {approvalCheck.reason}. La richiesta verrà inviata al responsabile.
+          </div>
+        ) : null}
 
         <div className="space-y-3 pt-2 border-t border-[#e4e7ec]">
           <div className="flex items-center justify-between gap-3">
@@ -930,24 +1804,19 @@ function NewBookingModal({
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#e4e7ec]">
-          <Field label="Ritiro previsto" required>
-            <input
-              type="datetime-local"
-              value={dataInizio}
-              onChange={(e) => setDataInizio(e.target.value)}
-              className={`${inputClass} font-mono tabular-nums`}
-            />
+        {isManagerOrAdmin ? (
+          <Field label="Prenotazione per conto di (opzionale)">
+            <div className="relative">
+              <Users className="w-4 h-4 text-[#667085] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                value={perContoDi}
+                onChange={(e) => setPerContoDi(e.target.value)}
+                placeholder="Nome o email collega delegante"
+                className={`${inputClass} pl-9`}
+              />
+            </div>
           </Field>
-          <Field label="Consegna prevista" required>
-            <input
-              type="datetime-local"
-              value={dataFine}
-              onChange={(e) => setDataFine(e.target.value)}
-              className={`${inputClass} font-mono tabular-nums`}
-            />
-          </Field>
-        </div>
+        ) : null}
 
         <Field label="Destinazione" required>
           <input
@@ -966,6 +1835,131 @@ function NewBookingModal({
           />
         </Field>
       </form>
+    </Modal>
+  );
+}
+
+function BookingPolicyModal({
+  open,
+  policy,
+  onClose,
+  onSave,
+}: {
+  open: boolean;
+  policy: BookingPolicy;
+  onClose: () => void;
+  onSave: (policy: BookingPolicy) => Promise<void> | void;
+}) {
+  const [mode, setMode] = useState<'auto' | 'manual'>(policy.mode);
+  const [maxHours, setMaxHours] = useState(String(policy.maxAutoDurationHours));
+  const [cats, setCats] = useState<VehicleCategory[]>(policy.requireApprovalForCategories || []);
+  const [onConflict, setOnConflict] = useState(policy.requireApprovalOnConflict);
+  const [saving, setSaving] = useState(false);
+
+  React.useEffect(() => {
+    if (!open) return;
+    setMode(policy.mode);
+    setMaxHours(String(policy.maxAutoDurationHours));
+    setCats(policy.requireApprovalForCategories || []);
+    setOnConflict(policy.requireApprovalOnConflict);
+    setSaving(false);
+  }, [open, policy]);
+
+  const toggleCat = (c: VehicleCategory) => {
+    setCats((prev) => (prev.includes(c) ? prev.filter((x) => x !== c) : [...prev, c]));
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Workflow di approvazione prenotazioni"
+      subtitle="Configura le regole aziendali salvate su Firestore per le prenotazioni dei dipendenti."
+      size="md"
+      footer={
+        <>
+          <button type="button" onClick={onClose} className={btnSecondaryClass}>
+            Annulla
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={async () => {
+              setSaving(true);
+              try {
+                await onSave({
+                  ...policy,
+                  mode,
+                  maxAutoDurationHours: Math.max(1, Number(maxHours) || 48),
+                  requireApprovalForCategories: cats,
+                  requireApprovalOnConflict: onConflict,
+                });
+              } finally {
+                setSaving(false);
+              }
+            }}
+            className={btnPrimaryClass}
+          >
+            {saving ? 'Salvataggio...' : 'Salva regole'}
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-4 text-sm">
+        <Field label="Modalità approvazione predefinita">
+          <select
+            value={mode}
+            onChange={(e) => setMode(e.target.value as 'auto' | 'manual')}
+            className={inputClass}
+          >
+            <option value="auto">Automatica (salvo eccezioni sotto)</option>
+            <option value="manual">Manuale obbligatoria (tutti gli utenti Prenotazioni)</option>
+          </select>
+        </Field>
+        <Field label="Soglia durata massima automatica (ore)">
+          <input
+            type="number"
+            min={1}
+            max={720}
+            value={maxHours}
+            onChange={(e) => setMaxHours(e.target.value)}
+            className={`${inputClass} font-mono tabular-nums`}
+          />
+        </Field>
+        <div className="space-y-2">
+          <p className="text-xs font-semibold text-[#344054]">
+            Categorie soggette sempre ad approvazione responsabile
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {ALL_CATEGORIES.map((c) => {
+              const active = cats.includes(c);
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => toggleCat(c)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                    active
+                      ? 'bg-[#eff4ff] border-[#0b63e5] text-[#0b63e5]'
+                      : 'bg-white border-[#d0d5dd] text-[#344054]'
+                  }`}
+                >
+                  {c}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <label className="flex items-center gap-2 text-xs text-[#344054] cursor-pointer">
+          <input
+            type="checkbox"
+            checked={onConflict}
+            onChange={(e) => setOnConflict(e.target.checked)}
+            className="w-4 h-4 rounded border-[#d0d5dd] accent-[#0b63e5]"
+          />
+          Richiedi verifica responsabile in caso di conflitti operativi o di sicurezza
+        </label>
+      </div>
     </Modal>
   );
 }
@@ -1011,8 +2005,6 @@ function PickupModal({
 
   if (!booking) return null;
 
-  const koItems = QUICK_CHECKLIST_ITEMS.filter((label) => checkValues[label] === 'ko');
-
   return (
     <Modal
       open={open}
@@ -1032,20 +2024,11 @@ function PickupModal({
                 label,
                 esito: checkValues[label] || 'ok',
               }));
-              const okCount = checklistRitiro.filter((c) => c.esito === 'ok').length;
-              const koList = checklistRitiro
-                .filter((c) => c.esito === 'ko')
-                .map((c) => c.label);
-              const summary =
-                koList.length > 0
-                  ? `Checklist ritiro: ${okCount}/${QUICK_CHECKLIST_ITEMS.length} OK · KO: ${koList.join(', ')}.`
-                  : `Checklist ritiro: ${okCount}/${QUICK_CHECKLIST_ITEMS.length} OK.`;
-              const combinedNotes = [summary, note.trim()].filter(Boolean).join(' ');
               onConfirm({
                 dataRitiroEffettiva: dataRitiro,
                 kmRitiro: Number(kmRitiro) || 0,
                 carburanteRitiro: carburante,
-                noteRitiro: combinedNotes,
+                noteRitiro: note.trim(),
                 checklistRitiro,
                 fotoRitiroIds: fotoIds,
               });
@@ -1090,47 +2073,11 @@ function PickupModal({
             </select>
           </Field>
         </div>
-
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-[#0c1e35]">
-              Checklist rapida pre-partenza (5 spunte)
-            </p>
-            {vehicle?.schedaPdfUrl ? (
-              <a
-                href={vehicle.schedaPdfUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0b63e5] hover:underline"
-              >
-                <FileText className="w-3 h-3" />
-                Modulo PDF {vehicle.targa}
-              </a>
-            ) : null}
-          </div>
-          <ChecklistToggleGroup values={checkValues} onChange={setCheckValues} />
-          {koItems.length > 0 ? (
-            <p className="text-xs text-[#b91c1c] font-medium">
-              Anomalie segnalate alla partenza: {koItems.join(', ')}. Allega una foto qui sotto per documentarle.
-            </p>
-          ) : null}
-        </div>
-
-        <Field label="Condizioni e note di partenza">
-          <textarea
-            rows={2}
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="Eventuali graffi preesistenti, pulizia interni, accessori presenti..."
-            className={inputClass}
-          />
+        <ChecklistToggleGroup values={checkValues} onChange={setCheckValues} />
+        <Field label="Note di partenza">
+          <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} className={inputClass} />
         </Field>
-
-        <PhotoUploader
-          label="Foto al ritiro (carrozzeria e cruscotto)"
-          photoIds={fotoIds}
-          onChange={setFotoIds}
-        />
+        <PhotoUploader label="Foto al ritiro" photoIds={fotoIds} onChange={setFotoIds} />
       </div>
     </Modal>
   );
@@ -1167,11 +2114,7 @@ function ReturnModal({
   const [fotoIds, setFotoIds] = useState<string[]>([]);
   const [checkValues, setCheckValues] = useState<Record<string, ChecklistOutcome>>({});
   const [hasIssue, setHasIssue] = useState(false);
-  const [issueType, setIssueType] = useState<IncidentType>('segnalazione');
-  const [issueCategory, setIssueCategory] = useState<IncidentCategory>('Meccanico');
-  const [issueSeverity, setIssueSeverity] = useState<IncidentSeverity>('bassa');
   const [issueText, setIssueText] = useState('');
-  const [issueLocation, setIssueLocation] = useState('');
   const [error, setError] = useState('');
 
   React.useEffect(() => {
@@ -1185,75 +2128,15 @@ function ReturnModal({
     for (const label of QUICK_CHECKLIST_ITEMS) init[label] = 'ok';
     setCheckValues(init);
     setHasIssue(false);
-    setIssueType('segnalazione');
-    setIssueCategory('Meccanico');
-    setIssueSeverity('bassa');
     setIssueText('');
-    setIssueLocation('');
     setError('');
   }, [open, booking, vehicle]);
 
   if (!booking) return null;
-
   const kmStart = booking.kmRitiro ?? vehicle?.kmAttuali ?? 0;
   const kmEnd = Number(kmConsegna) || 0;
   const kmDriven = Math.max(0, kmEnd - kmStart);
   const aciCost = vehicle ? kmDriven * (vehicle.costoKmAci || 0) : 0;
-  const koItems = QUICK_CHECKLIST_ITEMS.filter((label) => checkValues[label] === 'ko');
-
-  const handleReturnChecklistChange = (next: Record<string, ChecklistOutcome>) => {
-    setCheckValues(next);
-    const anyKo = QUICK_CHECKLIST_ITEMS.some((label) => next[label] === 'ko');
-    if (anyKo && !hasIssue) {
-      setHasIssue(true);
-    }
-  };
-
-  const handleSubmit = () => {
-    if (kmEnd < kmStart) {
-      setError(`I km alla consegna non possono essere inferiori ai km al ritiro (${formatKm(kmStart)}).`);
-      return;
-    }
-    if (hasIssue && !issueText.trim()) {
-      setError('Descrivi brevemente la segnalazione o il danno riscontrato.');
-      return;
-    }
-
-    const checklistConsegna: ChecklistItem[] = QUICK_CHECKLIST_ITEMS.map((label) => ({
-      label,
-      esito: checkValues[label] || 'ok',
-    }));
-
-    const linkedIncident: IncidentRecord | undefined = hasIssue
-      ? {
-          id: createId('inc'),
-          vehicleId: booking.vehicleId,
-          driverId: booking.driverId,
-          bookingId: booking.id,
-          data: dataConsegna.slice(0, 10),
-          tipo: issueType,
-          categoriaProblema: issueCategory,
-          gravita: issueSeverity,
-          luogo: issueLocation.trim() || booking.destinazione,
-          descrizione: issueText.trim(),
-          fotoIds,
-          stato: 'aperta',
-        }
-      : undefined;
-
-    onConfirm(
-      {
-        dataConsegnaEffettiva: dataConsegna,
-        kmConsegna: kmEnd,
-        carburanteConsegna: carburante,
-        noteConsegna: note.trim(),
-        checklistConsegna,
-        fotoConsegnaIds: fotoIds,
-        segnalazioneTesto: hasIssue ? issueText.trim() : undefined,
-      },
-      linkedIncident,
-    );
-  };
 
   return (
     <Modal
@@ -1267,7 +2150,45 @@ function ReturnModal({
           <button type="button" onClick={onClose} className={btnSecondaryClass}>
             Annulla
           </button>
-          <button type="button" onClick={handleSubmit} className={btnPrimaryClass}>
+          <button
+            type="button"
+            onClick={() => {
+              if (kmEnd < kmStart) {
+                setError(`I km consegna non possono essere inferiori a ${formatKm(kmStart)}.`);
+                return;
+              }
+              onConfirm(
+                {
+                  dataConsegnaEffettiva: dataConsegna,
+                  kmConsegna: kmEnd,
+                  carburanteConsegna: carburante,
+                  noteConsegna: note.trim(),
+                  checklistConsegna: QUICK_CHECKLIST_ITEMS.map((label) => ({
+                    label,
+                    esito: checkValues[label] || 'ok',
+                  })),
+                  fotoConsegnaIds: fotoIds,
+                  segnalazioneTesto: hasIssue ? issueText.trim() : undefined,
+                },
+                hasIssue && issueText.trim()
+                  ? {
+                      id: createId('inc'),
+                      vehicleId: booking.vehicleId,
+                      driverId: booking.driverId,
+                      bookingId: booking.id,
+                      data: dataConsegna.slice(0, 10),
+                      tipo: 'segnalazione',
+                      gravita: 'media',
+                      luogo: booking.destinazione,
+                      descrizione: issueText.trim(),
+                      fotoIds,
+                      stato: 'aperta',
+                    }
+                  : undefined,
+              );
+            }}
+            className={btnPrimaryClass}
+          >
             Completa consegna
           </button>
         </>
@@ -1279,7 +2200,6 @@ function ReturnModal({
             {error}
           </div>
         ) : null}
-
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <Field label="Data e ora consegna" required>
             <input
@@ -1289,7 +2209,7 @@ function ReturnModal({
               className={`${inputClass} font-mono tabular-nums`}
             />
           </Field>
-          <Field label={`Km alla consegna (ritiro ${kmStart.toLocaleString('it-IT')})`} required>
+          <Field label={`Km consegna (ritiro ${kmStart.toLocaleString('it-IT')})`} required>
             <input
               type="number"
               min={kmStart}
@@ -1312,126 +2232,32 @@ function ReturnModal({
             </select>
           </Field>
         </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3 rounded-lg bg-[#fafbfc] border border-[#e4e7ec] text-sm">
-          <div>
-            <span className="text-xs text-[#5b6472]">Percorrenza viaggio</span>
-            <p className="font-mono tabular-nums font-bold text-[#111827]">{formatKm(kmDriven)}</p>
-          </div>
-          <div className="text-right">
-            <span className="text-xs text-[#5b6472]">Stima costo chilometrico ACI</span>
-            <p className="font-mono tabular-nums font-bold text-[#1d4ed8]">{formatEuro(aciCost)}</p>
-          </div>
+        <div className="flex items-center justify-between px-4 py-3 rounded-lg bg-[#fafbfc] border border-[#e4e7ec] text-sm">
+          <span className="font-mono font-bold">{formatKm(kmDriven)}</span>
+          <span className="font-mono font-bold text-[#1d4ed8]">{formatEuro(aciCost)}</span>
         </div>
-
-        <div className="space-y-2">
-          <p className="text-xs font-semibold text-[#0c1e35]">
-            Checklist rapida riconsegna (5 spunte)
-          </p>
-          <ChecklistToggleGroup values={checkValues} onChange={handleReturnChecklistChange} />
-          {koItems.length > 0 ? (
-            <p className="text-xs text-[#b91c1c] font-medium">
-              Hai segnato KO su: {koItems.join(', ')}. Descrivi il problema nella segnalazione qui sotto e allega una foto.
-            </p>
-          ) : null}
-        </div>
-
+        <ChecklistToggleGroup values={checkValues} onChange={setCheckValues} />
         <Field label="Note alla consegna">
+          <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} className={inputClass} />
+        </Field>
+        <PhotoUploader label="Foto alla riconsegna" photoIds={fotoIds} onChange={setFotoIds} />
+        <label className="flex items-center gap-2 text-sm cursor-pointer">
+          <input
+            type="checkbox"
+            checked={hasIssue}
+            onChange={(e) => setHasIssue(e.target.checked)}
+            className="w-4 h-4 accent-[#1d4ed8]"
+          />
+          Segnala problema alla consegna
+        </label>
+        {hasIssue ? (
           <textarea
             rows={2}
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="Stato pulizia, posteggio/colonnina, eventuali comunicazioni per l'ufficio..."
+            value={issueText}
+            onChange={(e) => setIssueText(e.target.value)}
             className={inputClass}
           />
-        </Field>
-
-        <PhotoUploader
-          label="Foto alla riconsegna"
-          photoIds={fotoIds}
-          onChange={setFotoIds}
-        />
-
-        <div className="pt-3 border-t border-[#e4e7ec] space-y-3">
-          <label className="flex items-center gap-2.5 text-sm font-medium text-[#111827] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={hasIssue}
-              onChange={(e) => setHasIssue(e.target.checked)}
-              className="w-4 h-4 rounded border-[#d0d5dd] accent-[#1d4ed8]"
-            />
-            Apri una segnalazione o un incidente collegato alla riconsegna
-          </label>
-
-          {hasIssue ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-xl bg-[#fafbfc] border border-[#e4e7ec]">
-              <Field label="Tipo segnalazione">
-                <select
-                  value={issueType}
-                  onChange={(e) => setIssueType(e.target.value as IncidentType)}
-                  className={inputClass}
-                >
-                  <option value="segnalazione">Segnalazione varia</option>
-                  <option value="guasto">Guasto / anomalia</option>
-                  <option value="danno">Danno carrozzeria / interni</option>
-                  <option value="incidente">Incidente stradale</option>
-                </select>
-              </Field>
-              <Field label="Gravità">
-                <select
-                  value={issueSeverity}
-                  onChange={(e) => setIssueSeverity(e.target.value as IncidentSeverity)}
-                  className={inputClass}
-                >
-                  <option value="bassa">Bassa</option>
-                  <option value="media">Media</option>
-                  <option value="alta">Alta (fermo veicolo)</option>
-                </select>
-              </Field>
-              <Field label="Categoria problema">
-                <select
-                  value={issueCategory}
-                  onChange={(e) => setIssueCategory(e.target.value as IncidentCategory)}
-                  className={inputClass}
-                >
-                  {INCIDENT_CATEGORIES.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Luogo evento">
-                <input
-                  value={issueLocation}
-                  onChange={(e) => setIssueLocation(e.target.value)}
-                  placeholder="es. Parcheggio sede / Autostrada A4"
-                  className={inputClass}
-                />
-              </Field>
-              <div className="sm:col-span-2">
-                <a
-                  href={FAULT_SHEET_PDF_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0b63e5] hover:underline"
-                >
-                  <FileText className="w-3.5 h-3.5" />
-                  Apri modulo cartaceo segnalazione difetti (PDF)
-                </a>
-              </div>
-              <Field label="Descrizione" required className="sm:col-span-2">
-                <textarea
-                  rows={2}
-                  value={issueText}
-                  onChange={(e) => setIssueText(e.target.value)}
-                  placeholder="Descrivi il problema riscontrato. Le foto caricate sopra saranno allegate alla pratica."
-                  className={inputClass}
-                />
-              </Field>
-            </div>
-          ) : null}
-        </div>
+        ) : null}
       </div>
     </Modal>
   );

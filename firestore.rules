@@ -165,7 +165,7 @@ service cloud.firestore {
           'pneumaticiOmologati', 'scadenzaLocazione', 'schedaPdfUrl',
           'alimentazione', 'categoria', 'cilindrata', 'potenzaCv', 'posti',
           'kmAttuali', 'costoKmAci', 'aciInfo', 'stato', 'sede', 'sedeId', 'immagineUrl',
-          'note', 'dismissioneData', 'dismissioneMotivo', 'createdAt', 'updatedAt'
+          'note', 'dismissioneData', 'dismissioneMotivo', 'safetyLock', 'createdAt', 'updatedAt'
         ])
         && isOptionalString(data, 'id', 128)
         && isNonEmptyString(data.targa, 20)
@@ -195,6 +195,19 @@ service cloud.firestore {
         && isOptionalString(data, 'note', 1000)
         && isOptionalString(data, 'dismissioneData', 32)
         && isOptionalString(data, 'dismissioneMotivo', 400)
+        && (!('safetyLock' in data) || (
+          data.safetyLock is map
+          && data.safetyLock.keys().hasAll(['active', 'reason', 'lockedAt', 'lockedBy'])
+          && data.safetyLock.keys().hasOnly(['active', 'reason', 'incidentReportId', 'lockedAt', 'lockedBy', 'unlockedAt', 'unlockedBy', 'unlockReason'])
+          && data.safetyLock.active is bool
+          && isNonEmptyString(data.safetyLock.reason, 300)
+          && isOptionalString(data.safetyLock, 'incidentReportId', 128)
+          && isNonEmptyString(data.safetyLock.lockedAt, 64)
+          && isNonEmptyString(data.safetyLock.lockedBy, 160)
+          && isOptionalString(data.safetyLock, 'unlockedAt', 64)
+          && isOptionalString(data.safetyLock, 'unlockedBy', 160)
+          && isOptionalString(data.safetyLock, 'unlockReason', 300)
+        ))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -235,7 +248,9 @@ service cloud.firestore {
           'destinazione', 'motivo', 'stato',
           'dataRitiroEffettiva', 'kmRitiro', 'carburanteRitiro', 'noteRitiro', 'checklistRitiro', 'fotoRitiroIds',
           'dataConsegnaEffettiva', 'kmConsegna', 'carburanteConsegna', 'noteConsegna', 'checklistConsegna', 'fotoConsegnaIds',
-          'segnalazioneTesto', 'createdAt', 'updatedAt'
+          'segnalazioneTesto', 'ricorrenzaId', 'creataDaEmail', 'perContoDi',
+          'approvatoDa', 'approvatoIl', 'motivoApprovazione', 'conflittoSicurezza',
+          'motivoConflitto', 'passeggeri', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && isValidId(data.vehicleId)
@@ -244,7 +259,7 @@ service cloud.firestore {
         && isNonEmptyString(data.dataFine, 32)
         && isNonEmptyString(data.destinazione, 200)
         && isNonEmptyString(data.motivo, 400)
-        && data.stato in ['prenotata', 'in_corso', 'completata', 'annullata']
+        && data.stato in ['prenotata', 'in_attesa_approvazione', 'in_corso', 'in_revisione', 'completata', 'annullata']
         && isOptionalString(data, 'dataRitiroEffettiva', 32)
         && isOptionalInt(data, 'kmRitiro', 0, 2000000)
         && (!('carburanteRitiro' in data) || data.carburanteRitiro in ['Riserva', '1/4', '1/2', '3/4', 'Pieno'])
@@ -258,6 +273,15 @@ service cloud.firestore {
         && isOptionalChecklist(data, 'checklistConsegna')
         && isBoundedPhotoIdList(data, 'fotoConsegnaIds')
         && isOptionalString(data, 'segnalazioneTesto', 1000)
+        && (!('ricorrenzaId' in data) || isValidId(data.ricorrenzaId))
+        && isOptionalString(data, 'creataDaEmail', 160)
+        && isOptionalString(data, 'perContoDi', 160)
+        && isOptionalString(data, 'approvatoDa', 160)
+        && isOptionalString(data, 'approvatoIl', 64)
+        && isOptionalString(data, 'motivoApprovazione', 300)
+        && (!('conflittoSicurezza' in data) || data.conflittoSicurezza is bool)
+        && isOptionalString(data, 'motivoConflitto', 300)
+        && isOptionalInt(data, 'passeggeri', 1, 9)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -455,11 +479,20 @@ service cloud.firestore {
         || (isPrenotazioni()
           && isValidId(vehicleId)
           && existing().stato != 'dismesso'
+          && (!('safetyLock' in existing()) || existing().safetyLock.active != true)
           && incoming().diff(existing()).affectedKeys().hasOnly(['stato', 'kmAttuali', 'updatedAt'])
           && incoming().stato in ['disponibile', 'prenotato', 'in_uso', 'manutenzione']
           && incoming().kmAttuali is int
           && incoming().kmAttuali >= existing().kmAttuali
           && incoming().kmAttuali <= 2000000
+          && incoming().updatedAt == request.time)
+        || (isPrenotazioni()
+          && isValidId(vehicleId)
+          && existing().stato != 'dismesso'
+          && incoming().diff(existing()).affectedKeys().hasOnly(['safetyLock', 'stato', 'updatedAt'])
+          && incoming().safetyLock is map
+          && incoming().safetyLock.active == true
+          && incoming().stato == 'manutenzione'
           && incoming().updatedAt == request.time);
       allow delete: if isGestione() && isValidId(vehicleId);
     }
@@ -493,7 +526,8 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && existsAfter(/databases/$(database)/documents/vehicles/$(incoming().vehicleId))
         && existsAfter(/databases/$(database)/documents/drivers/$(incoming().driverId));
-      allow update: if (isGestione() || isPrenotazioni())
+      allow update: if (isGestione()
+          || (isPrenotazioni() && !(existing().stato in ['completata', 'annullata'])))
         && isValidId(bookingId)
         && isValidBooking(incoming())
         && incoming().ownerId == existing().ownerId
@@ -710,6 +744,208 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
       allow delete: if isGestione() && isValidId(docId);
+    }
+
+    // Helper for bounded MediaRef arrays (Storage paths/URLs only, NO Base64)
+    function isValidMediaRefsList(data, field) {
+      return field in data
+        && data[field] is list
+        && data[field].size() <= 12
+        && (data[field].size() == 0 || (
+          data[field][0] is map
+          && data[field][0].keys().hasAll(['id', 'storagePath', 'fileName', 'mimeType', 'uploadedAt'])
+          && data[field][0].storagePath is string
+          && data[field][0].storagePath.size() <= 300
+          && !data[field][0].storagePath.matches('^data:.*')
+        ));
+    }
+
+    // Collection: handovers (Scheda digitale di utilizzo immutabile — append-only)
+    function isValidHandover(data) {
+      return data.keys().hasAll([
+          'bookingId', 'vehicleId', 'driverId', 'ownerId', 'driverNome',
+          'fase', 'timestamp', 'km', 'livelloEnergiaTipo', 'livelloPercentuale',
+          'confermaIdentita', 'mediaRefs', 'confermato', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'bookingId', 'vehicleId', 'driverId', 'ownerId', 'driverNome',
+          'fase', 'timestamp', 'km', 'livelloEnergiaTipo', 'livelloPercentuale',
+          'confermaIdentita', 'checklist', 'danniNote', 'anomalieNote',
+          'mediaRefs', 'confermato', 'linkedFuelLogId', 'linkedMaintenanceId', 'createdAt'
+        ])
+        && isValidId(data.bookingId)
+        && isValidId(data.vehicleId)
+        && isValidId(data.driverId)
+        && isValidId(data.ownerId)
+        && isNonEmptyString(data.driverNome, 140)
+        && data.fase in ['ritiro', 'consegna']
+        && isNonEmptyString(data.timestamp, 64)
+        && data.km is int && data.km >= 0 && data.km <= 2000000
+        && data.livelloEnergiaTipo in ['carburante', 'batteria']
+        && data.livelloPercentuale is int && data.livelloPercentuale >= 0 && data.livelloPercentuale <= 100
+        && data.confermaIdentita is bool
+        && isOptionalChecklist(data, 'checklist')
+        && isOptionalString(data, 'danniNote', 1000)
+        && isOptionalString(data, 'anomalieNote', 1000)
+        && isValidMediaRefsList(data, 'mediaRefs')
+        && data.confermato is bool
+        && (!('linkedFuelLogId' in data) || isValidId(data.linkedFuelLogId))
+        && (!('linkedMaintenanceId' in data) || isValidId(data.linkedMaintenanceId))
+        && data.createdAt is timestamp;
+    }
+
+    match /handovers/{handoverId} {
+      allow get: if isValidId(handoverId) && (
+        isFullReader() || (isPrenotazioni() && existing().ownerId == request.auth.uid)
+      );
+      allow list: if isFullReader() || isPrenotazioni();
+      allow create: if isValidId(handoverId)
+        && (isGestione() || (isPrenotazioni() && incoming().ownerId == request.auth.uid))
+        && isValidHandover(incoming())
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/vehicles/$(incoming().vehicleId));
+      allow update: if isGestione()
+        && isValidId(handoverId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['linkedFuelLogId', 'linkedMaintenanceId']);
+      allow delete: if false;
+    }
+
+    // Collection: incident_reports (Segnalazioni strutturate; stato chiuso bloccato per non-admin)
+    function isValidIncidentReport(data) {
+      return data.keys().hasAll([
+          'ownerId', 'vehicleId', 'dataOra', 'categoria', 'gravita',
+          'impattoSicurezza', 'descrizione', 'localizzazione', 'stato',
+          'allegatiRefs', 'workflowHistory', 'safetyLockTriggered',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'ownerEmail', 'vehicleId', 'driverId', 'bookingId',
+          'dataOra', 'categoria', 'gravita', 'impattoSicurezza', 'descrizione',
+          'localizzazione', 'stato', 'allegatiRefs', 'preventivoCosto',
+          'noteResponsabile', 'workflowHistory', 'safetyLockTriggered',
+          'closedAt', 'closedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isOptionalString(data, 'ownerEmail', 160)
+        && isValidId(data.vehicleId)
+        && (!('driverId' in data) || isValidId(data.driverId))
+        && (!('bookingId' in data) || isValidId(data.bookingId))
+        && isNonEmptyString(data.dataOra, 64)
+        && data.categoria in [
+          'incidente_stradale', 'danno_carrozzeria', 'problema_meccanico',
+          'spie_accese', 'pneumatici', 'smarrimento_documenti', 'furto_tentato_furto'
+        ]
+        && data.gravita in ['bassa', 'media', 'alta', 'critica']
+        && data.impattoSicurezza is bool
+        && isNonEmptyString(data.descrizione, 2000)
+        && data.localizzazione is map
+        && isNonEmptyString(data.localizzazione.indirizzo, 240)
+        && data.stato in ['segnalata', 'in_verifica', 'intervento', 'riparazione', 'chiusa']
+        && isValidMediaRefsList(data, 'allegatiRefs')
+        && isOptionalNumber(data, 'preventivoCosto', 0, 250000)
+        && isOptionalString(data, 'noteResponsabile', 1500)
+        && data.workflowHistory is list && data.workflowHistory.size() <= 20
+        && data.safetyLockTriggered is bool
+        && isOptionalString(data, 'closedAt', 64)
+        && isOptionalString(data, 'closedBy', 160)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /incident_reports/{reportId} {
+      allow get: if isValidId(reportId) && (
+        isFullReader() || (isPrenotazioni() && existing().ownerId == request.auth.uid)
+      );
+      allow list: if isFullReader() || (isPrenotazioni() && resource.data.ownerId == request.auth.uid);
+      allow create: if isValidId(reportId)
+        && (isGestione() || (isPrenotazioni() && incoming().ownerId == request.auth.uid))
+        && isValidIncidentReport(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/vehicles/$(incoming().vehicleId));
+      allow update: if isValidId(reportId)
+        && isValidIncidentReport(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().vehicleId == existing().vehicleId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (isGestione() && existing().stato != 'chiusa')
+        );
+      allow delete: if isAdmin() && isValidId(reportId);
+    }
+
+    // Collection: booking_locks (Bucket giornalieri atomici per prevenire sovrapposizioni via runTransaction)
+    match /booking_locks/{lockId} {
+      allow get: if isBookingReader() && isValidId(lockId);
+      allow list: if isBookingReader();
+      allow create, update: if (isGestione() || isPrenotazioni())
+        && isValidId(lockId)
+        && incoming().keys().hasAll(['vehicleId', 'dateKey', 'slots', 'updatedAt'])
+        && incoming().keys().hasOnly(['vehicleId', 'dateKey', 'slots', 'updatedAt'])
+        && isValidId(incoming().vehicleId)
+        && isNonEmptyString(incoming().dateKey, 16)
+        && incoming().slots is list && incoming().slots.size() <= 30
+        && incoming().updatedAt == request.time;
+      allow delete: if isGestione() && isValidId(lockId);
+    }
+
+    // Collection: booking_waitlist (Lista d'attesa prenotazioni)
+    match /booking_waitlist/{entryId} {
+      allow get: if isBookingReader() && isValidId(entryId);
+      allow list: if isBookingReader();
+      allow create: if isValidId(entryId)
+        && (isGestione() || (isPrenotazioni() && incoming().ownerId == request.auth.uid))
+        && incoming().keys().hasAll([
+          'ownerId', 'requesterEmail', 'requesterName', 'vehicleId',
+          'dataInizio', 'dataFine', 'destinazione', 'motivo', 'stato',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(incoming().vehicleId)
+        && incoming().stato in ['in_attesa', 'promossa', 'convertita', 'annullata']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(entryId)
+        && (isGestione() || (isPrenotazioni() && existing().ownerId == request.auth.uid))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['stato', 'notifiedAt', 'updatedAt'])
+        && incoming().stato in ['in_attesa', 'promossa', 'convertita', 'annullata']
+        && incoming().updatedAt == request.time;
+      allow delete: if isGestione() && isValidId(entryId);
+    }
+
+    // Collection: booking_notifications (Notifiche in-app)
+    match /booking_notifications/{notifId} {
+      allow get: if isBookingReader() && isValidId(notifId);
+      allow list: if isBookingReader();
+      allow create: if (isGestione() || isPrenotazioni())
+        && isValidId(notifId)
+        && incoming().keys().hasAll(['recipientEmail', 'tipo', 'titolo', 'messaggio', 'read', 'createdAt'])
+        && incoming().tipo in ['conferma', 'modifica', 'annullamento', 'approvazione', 'lista_attesa', 'sicurezza']
+        && isNonEmptyString(incoming().titolo, 140)
+        && isNonEmptyString(incoming().messaggio, 500)
+        && incoming().read is bool
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(notifId)
+        && (isGestione() || isPrenotazioni())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+        && incoming().read == true;
+      allow delete: if isAdmin() && isValidId(notifId);
+    }
+
+    // Collection: booking_policies (Workflow approvazione configurabile)
+    match /booking_policies/{policyId} {
+      allow get: if isBookingReader() && isValidId(policyId);
+      allow list: if isBookingReader();
+      allow create, update: if isGestione()
+        && isValidId(policyId)
+        && incoming().keys().hasAll(['mode', 'maxAutoDurationHours', 'requireApprovalForCategories', 'requireApprovalOnConflict', 'updatedAt'])
+        && incoming().mode in ['auto', 'manual']
+        && incoming().maxAutoDurationHours is int && incoming().maxAutoDurationHours >= 1 && incoming().maxAutoDurationHours <= 720
+        && incoming().requireApprovalForCategories is list && incoming().requireApprovalForCategories.size() <= 10
+        && incoming().requireApprovalOnConflict is bool
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(policyId);
     }
   }
 }

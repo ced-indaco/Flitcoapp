@@ -58,6 +58,7 @@
         "note": { "type": "string", "maxLength": 1000 },
         "dismissioneData": { "type": "string", "maxLength": 32 },
         "dismissioneMotivo": { "type": "string", "maxLength": 400 },
+        "safetyLock": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -121,7 +122,7 @@
         "dataFine": { "type": "string", "maxLength": 32 },
         "destinazione": { "type": "string", "maxLength": 200 },
         "motivo": { "type": "string", "maxLength": 400 },
-        "stato": { "type": "string", "enum": ["prenotata", "in_corso", "completata", "annullata"] },
+        "stato": { "type": "string", "enum": ["prenotata", "in_attesa_approvazione", "in_corso", "in_revisione", "completata", "annullata"] },
         "dataRitiroEffettiva": { "type": "string", "maxLength": 32 },
         "kmRitiro": { "type": "integer" },
         "carburanteRitiro": { "type": "string", "enum": ["Riserva", "1/4", "1/2", "3/4", "Pieno"] },
@@ -135,6 +136,15 @@
         "checklistConsegna": { "type": "array" },
         "fotoConsegnaIds": { "type": "array" },
         "segnalazioneTesto": { "type": "string", "maxLength": 1000 },
+        "ricorrenzaId": { "type": "string", "maxLength": 128 },
+        "creataDaEmail": { "type": "string", "maxLength": 160 },
+        "perContoDi": { "type": "string", "maxLength": 160 },
+        "approvatoDa": { "type": "string", "maxLength": 160 },
+        "approvatoIl": { "type": "string", "maxLength": 64 },
+        "motivoApprovazione": { "type": "string", "maxLength": 300 },
+        "conflittoSicurezza": { "type": "boolean" },
+        "motivoConflitto": { "type": "string", "maxLength": 300 },
+        "passeggeri": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -372,6 +382,42 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "tipoDocumento", "stato", "createdAt", "updatedAt"]
+    },
+    "Handover": {
+      "title": "Handover",
+      "description": "Scheda digitale di utilizzo immutabile (ritiro/consegna) con riferimenti Storage.",
+      "type": "object",
+      "properties": {
+        "bookingId": { "type": "string", "maxLength": 128 },
+        "vehicleId": { "type": "string", "maxLength": 128 },
+        "driverId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "fase": { "type": "string", "enum": ["ritiro", "consegna"] },
+        "km": { "type": "integer" },
+        "livelloEnergiaTipo": { "type": "string", "enum": ["carburante", "batteria"] },
+        "livelloPercentuale": { "type": "integer" },
+        "mediaRefs": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bookingId", "vehicleId", "driverId", "ownerId", "fase", "km", "mediaRefs", "createdAt"]
+    },
+    "IncidentReport": {
+      "title": "IncidentReport",
+      "description": "Segnalazione strutturata incidenti/danni/anomalie con ciclo di vita e blocco sicurezza automatico.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "vehicleId": { "type": "string", "maxLength": 128 },
+        "categoria": { "type": "string" },
+        "gravita": { "type": "string", "enum": ["bassa", "media", "alta", "critica"] },
+        "impattoSicurezza": { "type": "boolean" },
+        "stato": { "type": "string", "enum": ["segnalata", "in_verifica", "intervento", "riparazione", "chiusa"] },
+        "allegatiRefs": { "type": "array" },
+        "safetyLockTriggered": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "vehicleId", "categoria", "gravita", "impattoSicurezza", "stato", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -405,7 +451,7 @@
     },
     "/incidents/{recordId}": {
       "schema": { "$ref": "#/entities/Incident" },
-      "description": "Segnalazioni, danni, guasti e incidenti."
+      "description": "Segnalazioni, danni, guasti e incidenti storici (retrocompatibile)."
     },
     "/road_taxes/{recordId}": {
       "schema": { "$ref": "#/entities/RoadTax" },
@@ -422,6 +468,30 @@
     "/ocr_documents/{docId}": {
       "schema": { "$ref": "#/entities/OcrDocument" },
       "description": "Metadati scontrini e fatture estratti via OCR in attesa di revisione o approvati."
+    },
+    "/handovers/{handoverId}": {
+      "schema": { "$ref": "#/entities/Handover" },
+      "description": "Schede digitali di ritiro e consegna immutabili."
+    },
+    "/incident_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/IncidentReport" },
+      "description": "Segnalazioni strutturate con ciclo di vita e safety lock automatico."
+    },
+    "/booking_locks/{lockId}": {
+      "schema": { "type": "object" },
+      "description": "Bucket giornalieri atomici per prevenire prenotazioni sovrapposte via runTransaction."
+    },
+    "/booking_waitlist/{entryId}": {
+      "schema": { "type": "object" },
+      "description": "Lista d'attesa prenotazioni."
+    },
+    "/booking_notifications/{notifId}": {
+      "schema": { "type": "object" },
+      "description": "Notifiche in-app per conferme, promozioni lista d'attesa e conflitti sicurezza."
+    },
+    "/booking_policies/{policyId}": {
+      "schema": { "type": "object" },
+      "description": "Regole aziendali configurabili di approvazione prenotazioni."
     }
   }
 }
