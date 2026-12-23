@@ -116,6 +116,7 @@ import { DeadlinesView } from './components/views/DeadlinesView';
 import { FuelView } from './components/views/FuelView';
 import { OperatingSitesView } from './components/views/OperatingSitesView';
 import { OcrDocumentsView } from './components/views/OcrDocumentsView';
+import { BookingRegistryView } from './components/views/BookingRegistryView';
 import { UsersView } from './components/views/UsersView';
 import { ExportContabileModal } from './components/ExportContabileModal';
 import { OcrUploadModal } from './components/OcrUploadModal';
@@ -133,6 +134,7 @@ const SECTION_LABELS: Record<AppSection, string> = {
   scadenziario: 'Scadenziario',
   rifornimenti: 'Rifornimenti',
   ocr: 'Documenti OCR',
+  registro_prenotazioni: 'Registro prenotazioni',
   incidenti: 'Incidenti',
   dismessi: 'Veicoli dismessi',
   autisti: 'Autisti',
@@ -280,7 +282,10 @@ export default function App() {
   useEffect(() => {
     if (accessRole === 'prenotazioni' && activeSection !== 'prenotazioni') {
       setActiveSection('prenotazioni');
-    } else if (accessRole === 'base' && activeSection === 'utenti') {
+    } else if (
+      accessRole === 'base' &&
+      (activeSection === 'utenti' || activeSection === 'registro_prenotazioni')
+    ) {
       setActiveSection('panoramica');
     }
   }, [accessRole, activeSection]);
@@ -307,6 +312,7 @@ export default function App() {
       autisti: data.drivers.length,
       sedi: data.operatingSites.filter((s) => s.attiva).length,
       ocrPending: data.ocrDocuments.filter((d) => d.stato === 'pending_review').length,
+      registroPrenotazioni: data.bookings.length,
       utenti: Math.max(ADMIN_EMAILS.length, appUsers.length),
     }),
     [data, appUsers, urgentDeadlinesCount, incidentReports],
@@ -462,10 +468,11 @@ export default function App() {
     if (!user || !canBook) return;
     try {
       await createBookingAtomic(booking, user.uid, newDriver);
+      const bookingWithOwner: Booking = { ...booking, ownerId: booking.ownerId || user.uid };
       setData((prev) => ({
         ...prev,
         drivers: newDriver ? [newDriver, ...prev.drivers] : prev.drivers,
-        bookings: [booking, ...prev.bookings],
+        bookings: [bookingWithOwner, ...prev.bookings],
         vehicles: prev.vehicles.map((v) =>
           v.id === booking.vehicleId ? { ...v, stato: 'prenotato' } : v,
         ),
@@ -497,10 +504,11 @@ export default function App() {
     if (!target || !veh) return;
     try {
       await recordPickupAtomic(bookingId, veh.id, veh.kmAttuali, payload);
+      const updatedBooking: Booking = { ...target, ...payload, stato: 'in_corso' };
       setData((prev) => ({
         ...prev,
         bookings: prev.bookings.map((b) =>
-          b.id === bookingId ? { ...b, ...payload, stato: 'in_corso' } : b,
+          b.id === bookingId ? updatedBooking : b,
         ),
         vehicles: prev.vehicles.map((v) =>
           v.id === veh.id
@@ -534,10 +542,11 @@ export default function App() {
     try {
       await recordReturnAtomic(bookingId, veh.id, veh.kmAttuali, user.uid, payload, linkedIncident);
       const putInWorkshop = linkedIncident?.gravita === 'alta';
+      const updatedBooking: Booking = { ...target, ...payload, stato: 'completata' };
       setData((prev) => ({
         ...prev,
         bookings: prev.bookings.map((b) =>
-          b.id === bookingId ? { ...b, ...payload, stato: 'completata' } : b,
+          b.id === bookingId ? updatedBooking : b,
         ),
         vehicles: prev.vehicles.map((v) =>
           v.id === veh.id
@@ -686,9 +695,10 @@ export default function App() {
         fotoRitiroIds: [],
       };
       await recordPickupAtomic(target.id, veh.id, veh.kmAttuali, payload);
+      const updatedBooking: Booking = { ...target, ...payload, stato: 'in_corso' };
       setData((prev) => ({
         ...prev,
-        bookings: prev.bookings.map((b) => (b.id === target.id ? { ...b, ...payload, stato: 'in_corso' } : b)),
+        bookings: prev.bookings.map((b) => (b.id === target.id ? updatedBooking : b)),
         vehicles: prev.vehicles.map((v) =>
           v.id === veh.id ? { ...v, stato: 'in_uso', kmAttuali: Math.max(v.kmAttuali, handover.km) } : v,
         ),
@@ -707,9 +717,10 @@ export default function App() {
       await recordReturnAtomic(target.id, veh.id, veh.kmAttuali, user.uid, payload, linkedIncident);
       await releaseBookingLocks(target);
       const putInWorkshop = linkedIncident?.gravita === 'alta';
+      const updatedBooking: Booking = { ...target, ...payload, stato: 'completata' };
       setData((prev) => ({
         ...prev,
-        bookings: prev.bookings.map((b) => (b.id === target.id ? { ...b, ...payload, stato: 'completata' } : b)),
+        bookings: prev.bookings.map((b) => (b.id === target.id ? updatedBooking : b)),
         vehicles: prev.vehicles.map((v) =>
           v.id === veh.id
             ? {
@@ -743,13 +754,15 @@ export default function App() {
         approvatoDa: user.email.toLowerCase(),
         approvatoIl: nowIso,
       });
+      const approvedBooking: Booking = {
+        ...booking,
+        stato: 'prenotata',
+        approvatoDa: user.email?.toLowerCase(),
+        approvatoIl: nowIso,
+      };
       setData((prev) => ({
         ...prev,
-        bookings: prev.bookings.map((b) =>
-          b.id === booking.id
-            ? { ...b, stato: 'prenotata', approvatoDa: user.email?.toLowerCase(), approvatoIl: nowIso }
-            : b,
-        ),
+        bookings: prev.bookings.map((b) => (b.id === booking.id ? approvedBooking : b)),
       }));
       const notif: BookingNotification = {
         id: createId('ntf'),
@@ -1846,6 +1859,17 @@ export default function App() {
                   vehicles={data.vehicles}
                   drivers={data.drivers}
                   handovers={handovers}
+                />
+              ) : null}
+
+              {activeSection === 'registro_prenotazioni' && accessRole !== 'base' ? (
+                <BookingRegistryView
+                  bookings={data.bookings}
+                  vehicles={data.vehicles}
+                  drivers={data.drivers}
+                  operatingSites={data.operatingSites}
+                  handovers={handovers}
+                  onOpenBookings={() => setActiveSection('prenotazioni')}
                 />
               ) : null}
 

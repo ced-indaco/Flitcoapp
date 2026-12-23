@@ -2,6 +2,7 @@ import React from 'react';
 import {
   AlertTriangle,
   Archive,
+  BookOpen,
   Building2,
   CalendarClock,
   Car,
@@ -65,6 +66,7 @@ export function Sidebar({
     autisti: number;
     sedi: number;
     ocrPending: number;
+    registroPrenotazioni: number;
     utenti: number;
   };
   mobileOpen: boolean;
@@ -85,6 +87,7 @@ export function Sidebar({
       label: 'Parco Veicoli',
       items: [
         { id: 'veicoli', label: 'Veicoli', icon: Car, count: counts.veicoli },
+        { id: 'registro_prenotazioni', label: 'Registro prenotazioni', icon: BookOpen, count: counts.registroPrenotazioni, hideForBase: true },
         { id: 'sedi', label: 'Sedi operative', icon: Building2, count: counts.sedi },
         { id: 'dismessi', label: 'Veicoli dismessi', icon: Archive, count: counts.dismessi },
       ],

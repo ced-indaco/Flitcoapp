@@ -13,6 +13,7 @@ export type AppSection =
   | 'rifornimenti'
   | 'sedi'
   | 'ocr'
+  | 'registro_prenotazioni'
   | 'utenti';
 
 export type AccessRole = 'base' | 'prenotazioni' | 'gestione' | 'admin';
