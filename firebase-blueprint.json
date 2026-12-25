@@ -48,6 +48,7 @@
         "kmAttuali": { "type": "integer" },
         "costoKmAci": { "type": "number" },
         "aciInfo": { "type": "object" },
+        "costoKmHistory": { "type": "array" },
         "stato": {
           "type": "string",
           "enum": ["disponibile", "prenotato", "in_uso", "manutenzione", "dismesso"]
@@ -419,6 +420,55 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "vehicleId", "categoria", "gravita", "impattoSicurezza", "stato", "createdAt", "updatedAt"]
+    },
+    "Fine": {
+      "title": "Fine",
+      "description": "Multe stradali, verbali e gestione rivalsa guidatore con abbinamento automatico e log audit.",
+      "type": "object",
+      "properties": {
+        "vehicleId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targa": { "type": "string", "maxLength": 20 },
+        "dataOraInfrazione": { "type": "string", "maxLength": 32 },
+        "luogo": { "type": "string", "maxLength": 200 },
+        "descrizione": { "type": "string", "maxLength": 600 },
+        "verbaleNumero": { "type": "string", "maxLength": 80 },
+        "importo": { "type": "number" },
+        "scadenzaNotificaRicorso": { "type": "string", "maxLength": 32 },
+        "statoNotifica": { "type": "string", "enum": ["da_notificare", "notificata", "contestata", "chiusa"] },
+        "statoPagamento": { "type": "string", "enum": ["da_pagare", "pagata", "rateizzata", "prescritta"] },
+        "statoRivalsa": { "type": "string", "enum": ["non_applicabile", "in_corso", "recuperata", "assorbita_azienda"] },
+        "importoRivalsa": { "type": "number" },
+        "driverId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "driverNome": { "type": "string", "maxLength": 140 },
+        "driverEmail": { "type": "string", "maxLength": 160 },
+        "bookingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "handoverId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "autoMatchedDriverId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "autoMatchSource": { "type": "string", "enum": ["handover", "booking", "ravvicinata", "nessuna"] },
+        "motivoCambioConducente": { "type": "string", "maxLength": 300 },
+        "allegatoRef": { "type": "object" },
+        "allegatoNota": { "type": "string", "maxLength": 200 },
+        "allegatoUrl": { "type": "string", "maxLength": 500 },
+        "note": { "type": "string", "maxLength": 1000 },
+        "auditLog": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "vehicleId",
+        "targa",
+        "dataOraInfrazione",
+        "verbaleNumero",
+        "importo",
+        "scadenzaNotificaRicorso",
+        "statoNotifica",
+        "statoPagamento",
+        "statoRivalsa",
+        "driverEmail",
+        "auditLog",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -493,6 +543,10 @@
     "/booking_policies/{policyId}": {
       "schema": { "type": "object" },
       "description": "Regole aziendali configurabili di approvazione prenotazioni."
+    },
+    "/fines/{fineId}": {
+      "schema": { "$ref": "#/entities/Fine" },
+      "description": "Multe stradali e gestione rivalsa guidatore. Lettura completa riservata a Gestione/Admin; i conducenti possono leggere solo le proprie multe in sola lettura."
     }
   }
 }

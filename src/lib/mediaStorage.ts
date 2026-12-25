@@ -11,7 +11,7 @@ export interface MediaUploadResult {
 }
 
 export interface MediaStorageAdapter {
-  folder: 'handovers' | 'incidents';
+  folder: 'handovers' | 'incidents' | 'fines';
   ownerId: string;
 }
 

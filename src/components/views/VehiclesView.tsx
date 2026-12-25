@@ -6,13 +6,13 @@ import {
   Download,
   ExternalLink,
   Eye,
+  FileSpreadsheet,
   FileText,
   LayoutGrid,
   List,
   Lock,
   Pencil,
   Plus,
-  RefreshCw,
   Search,
   ShieldAlert,
   Trash2,
@@ -20,8 +20,14 @@ import {
 } from 'lucide-react';
 import {
   AciCostInfo,
+  FuelLogRecord,
   FuelType,
+  InspectionRecord,
+  InsuranceRecord,
+  MaintenanceRecord,
+  MileageRateHistoryEntry,
   OperatingSite,
+  RoadTaxRecord,
   Vehicle,
   VehicleCategory,
   VehicleStatus,
@@ -48,6 +54,7 @@ import {
   inputClass,
 } from '../ui';
 import { AciLookupModal } from '../AciLookupModal';
+import { MileageRateImportModal } from '../MileageRateImportModal';
 import { compressVehicleThumbnail } from '../../lib/photoStore';
 
 const FUEL_TYPES: FuelType[] = [
@@ -92,13 +99,25 @@ export function VehiclesView({
   onConsumeSiteFilter,
   openNewTrigger,
   onConsumeNewTrigger,
+  fuelLogs = [],
+  maintenance = [],
+  inspections = [],
+  insurances = [],
+  roadTaxes = [],
+  actorEmail,
+  onBatchUpdateRates,
 }: {
   vehicles: Vehicle[];
   operatingSites?: OperatingSite[];
   canEdit: boolean;
   onSaveVehicle: (vehicle: Vehicle) => void;
   onUpdateVehicleSite?: (vehicleId: string, sedeNome: string, sedeId?: string) => void;
-  onUpdateAci: (vehicleId: string, costoKm: number, info?: AciCostInfo) => void;
+  onUpdateAci: (
+    vehicleId: string,
+    costoKm: number,
+    info?: AciCostInfo,
+    history?: MileageRateHistoryEntry[],
+  ) => void;
   onDecommission: (vehicleId: string, data: string, motivo: string) => void;
   onQuickBook: (vehicleId: string) => void;
   onOpenRules?: (vehicleId: string) => void;
@@ -107,6 +126,20 @@ export function VehiclesView({
   onConsumeSiteFilter?: () => void;
   openNewTrigger?: boolean;
   onConsumeNewTrigger?: () => void;
+  fuelLogs?: FuelLogRecord[];
+  maintenance?: MaintenanceRecord[];
+  inspections?: InspectionRecord[];
+  insurances?: InsuranceRecord[];
+  roadTaxes?: RoadTaxRecord[];
+  actorEmail?: string | null;
+  onBatchUpdateRates?: (
+    updates: Array<{
+      vehicleId: string;
+      costoKmAci: number;
+      aciInfo: AciCostInfo;
+      costoKmHistory: MileageRateHistoryEntry[];
+    }>,
+  ) => Promise<void> | void;
 }) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('tutti');
@@ -125,8 +158,7 @@ export function VehiclesView({
   const [unlockReason, setUnlockReason] = useState('');
   const [unlocking, setUnlocking] = useState(false);
 
-  const [batchLoading, setBatchLoading] = useState(false);
-  const [batchMessage, setBatchMessage] = useState<{ text: string; tone: 'ok' | 'danger' } | null>(null);
+  const [importRatesOpen, setImportRatesOpen] = useState(false);
 
   React.useEffect(() => {
     if (openNewTrigger) {
@@ -187,53 +219,20 @@ export function VehiclesView({
     return withRate.reduce((acc, v) => acc + v.costoKmAci, 0) / withRate.length;
   }, [activeVehicles]);
 
-  const handleBatchAciUpdate = async () => {
-    if (!filtered.length) return;
-    setBatchLoading(true);
-    setBatchMessage(null);
-    let updated = 0;
-    let firstError = '';
-    for (const v of filtered) {
-      try {
-        const resp = await fetch('/api/aci-cost', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            marca: v.marca,
-            modello: v.modello,
-            allestimento: v.allestimento,
-            alimentazione: v.alimentazione,
-            anno: v.anno,
-            kmAnnui: v.aciInfo?.fasciaKm || 15000,
-            cilindrata: v.cilindrata,
-            potenzaCv: v.potenzaCv,
-          }),
-        });
-        const data = await resp.json();
-        if (!resp.ok) {
-          throw new Error(data.error || 'Errore API ACI');
-        }
-        if (typeof data.costoPerKm === 'number' && data.costoPerKm > 0) {
-          onUpdateAci(v.id, data.costoPerKm, data as AciCostInfo);
-          updated += 1;
-        }
-      } catch (err) {
-        if (!firstError) {
-          firstError = err instanceof Error ? err.message : String(err);
-        }
-      }
-    }
-    setBatchLoading(false);
-    if (updated > 0) {
-      setBatchMessage({
-        text: `Aggiornati ${updated} veicoli su ${filtered.length} dalle tabelle ACI online.${firstError ? ` Alcuni errori: ${firstError}` : ''}`,
-        tone: 'ok',
-      });
+  const handleImportRates = async (
+    updates: Array<{
+      vehicleId: string;
+      costoKmAci: number;
+      aciInfo: AciCostInfo;
+      costoKmHistory: MileageRateHistoryEntry[];
+    }>,
+  ) => {
+    if (onBatchUpdateRates) {
+      await onBatchUpdateRates(updates);
     } else {
-      setBatchMessage({
-        text: firstError || 'Nessun costo ACI aggiornato. Verifica la connessione al servizio.',
-        tone: 'danger',
-      });
+      for (const u of updates) {
+        onUpdateAci(u.vehicleId, u.costoKmAci, u.aciInfo, u.costoKmHistory);
+      }
     }
   };
 
@@ -254,7 +253,7 @@ export function VehiclesView({
         'Categoria',
         'Posti',
         'Km attuali',
-        'Costo ACI (€/km)',
+        'Costo €/km',
         'Stato',
         'Sede',
       ],
@@ -286,7 +285,7 @@ export function VehiclesView({
         <div>
           <h2 className="text-2xl font-bold tracking-tight text-[#111827]">Elenco veicoli</h2>
           <p className="text-sm text-[#5b6472] mt-1">
-            {activeVehicles.length} veicoli attivi · Costo medio ACI{' '}
+            {activeVehicles.length} veicoli attivi · Costo medio{' '}
             <span className="font-mono tabular-nums font-semibold text-[#111827]">
               {formatAciRate(avgAciCost)}
             </span>
@@ -310,12 +309,12 @@ export function VehiclesView({
             <>
               <button
                 type="button"
-                onClick={handleBatchAciUpdate}
-                disabled={batchLoading || filtered.length === 0}
+                onClick={() => setImportRatesOpen(true)}
+                disabled={activeVehicles.length === 0}
                 className={btnSecondaryClass}
               >
-                <RefreshCw className={`w-4 h-4 ${batchLoading ? 'animate-spin' : ''}`} />
-                {batchLoading ? 'Aggiornamento ACI...' : 'Aggiorna costi ACI'}
+                <FileSpreadsheet className="w-4 h-4" />
+                Importa tariffe €/km
               </button>
               <button
                 type="button"
@@ -332,18 +331,6 @@ export function VehiclesView({
           ) : null}
         </div>
       </div>
-
-      {batchMessage ? (
-        <div
-          className={`px-4 py-3 rounded-lg text-sm border ${
-            batchMessage.tone === 'ok'
-              ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#166534]'
-              : 'bg-[#fef2f2] border-[#fecaca] text-[#991b1b]'
-          }`}
-        >
-          {batchMessage.text}
-        </div>
-      ) : null}
 
       {/* Toolbar: search, filters, view toggle */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -458,7 +445,7 @@ export function VehiclesView({
                   <th className="py-3 px-4">Alimentazione</th>
                   <th className="py-3 px-4">Sede</th>
                   <th className="py-3 px-4 text-right">Chilometri</th>
-                  <th className="py-3 px-4 text-right">Costo ACI</th>
+                  <th className="py-3 px-4 text-right">Costo €/km</th>
                   <th className="py-3 px-4">Stato</th>
                   <th className="py-3 px-4 text-right">Azioni</th>
                 </tr>
@@ -538,13 +525,13 @@ export function VehiclesView({
                             type="button"
                             onClick={() => setAciTarget(v)}
                             className="group inline-flex flex-col items-end hover:text-[#1d4ed8]"
-                            title="Verifica o aggiorna dalle tabelle ACI"
+                            title="Gestisci tariffa €/km e storico annuale"
                           >
                             <span className="font-mono tabular-nums font-semibold text-[#111827] group-hover:text-[#1d4ed8]">
                               {formatAciRate(v.costoKmAci)}
                             </span>
                             <span className="text-[11px] text-[#667085] group-hover:text-[#1d4ed8]">
-                              {v.aciInfo ? `ACI ${v.aciInfo.annoTabella}` : 'Aggiorna ACI'}
+                              {v.aciInfo ? `Tariffa ${v.aciInfo.annoTabella}` : 'Imposta €/km'}
                             </span>
                           </button>
                         ) : (
@@ -554,7 +541,7 @@ export function VehiclesView({
                             </span>
                             {v.aciInfo ? (
                               <span className="text-[11px] text-[#667085]">
-                                ACI {v.aciInfo.annoTabella}
+                                Anno {v.aciInfo.annoTabella}
                               </span>
                             ) : null}
                           </div>
@@ -637,11 +624,11 @@ export function VehiclesView({
                               <button
                                 type="button"
                                 onClick={() => setAciTarget(v)}
-                                aria-label={`Aggiorna costo ACI ${v.targa}`}
-                                title="Consulta tabella ACI"
+                                aria-label={`Gestisci costo chilometrico ${v.targa}`}
+                                title="Costo €/km e storico tariffe"
                                 className="p-1.5 text-[#5b6472] hover:text-[#1d4ed8] hover:bg-[#eff4ff] rounded-md transition-colors"
                               >
-                                <RefreshCw className="w-4 h-4" />
+                                <FileSpreadsheet className="w-4 h-4" />
                               </button>
                               <button
                                 type="button"
@@ -754,7 +741,7 @@ export function VehiclesView({
                         </p>
                       </div>
                       <div className="text-right">
-                        <span className="text-[#667085]">Costo ACI</span>
+                        <span className="text-[#667085]">Costo €/km</span>
                         <p className="font-mono tabular-nums font-semibold text-[#111827] mt-0.5">
                           {v.costoKmAci > 0 ? `${v.costoKmAci.toFixed(3)} €` : '—'}
                         </p>
@@ -834,7 +821,7 @@ export function VehiclesView({
                           onClick={() => setAciTarget(v)}
                           className={`${btnSecondaryClass} py-2 px-3 text-xs`}
                         >
-                          ACI
+                          Costo €/km
                         </button>
                         <button
                           type="button"
@@ -989,9 +976,9 @@ export function VehiclesView({
                 </p>
               </div>
               <div>
-                <p className="text-xs text-[#667085]">Costo chilometrico ACI</p>
+                <p className="text-xs text-[#667085]">Costo chilometrico</p>
                 <p className="font-mono tabular-nums font-semibold text-[#0c1e35] mt-0.5">
-                  {detailTarget.costoKmAci > 0 ? formatAciRate(detailTarget.costoKmAci) : 'Da verificare'}
+                  {detailTarget.costoKmAci > 0 ? formatAciRate(detailTarget.costoKmAci) : 'Da impostare'}
                 </p>
               </div>
               {detailTarget.scadenzaLocazione ? (
@@ -1078,12 +1065,27 @@ export function VehiclesView({
         }}
       />
 
-      {/* ACI lookup modal */}
+      {/* Costo chilometrico e storico annuale modal */}
       <AciLookupModal
         open={Boolean(aciTarget)}
         vehicle={aciTarget}
         onClose={() => setAciTarget(null)}
         onApply={onUpdateAci}
+        fuelLogs={fuelLogs}
+        maintenance={maintenance}
+        inspections={inspections}
+        insurances={insurances}
+        roadTaxes={roadTaxes}
+        actorEmail={actorEmail}
+      />
+
+      {/* Import bulk tariffe CSV/JSON */}
+      <MileageRateImportModal
+        open={importRatesOpen}
+        vehicles={activeVehicles}
+        actorEmail={actorEmail}
+        onClose={() => setImportRatesOpen(false)}
+        onImport={handleImportRates}
       />
 
       {/* Decommission modal */}
@@ -1359,6 +1361,7 @@ function VehicleFormModal({
       kmAttuali: Number(kmAttuali) || 0,
       costoKmAci: Number.isFinite(parsedAci) && parsedAci > 0 ? parsedAci : 0,
       aciInfo: initial?.aciInfo,
+      costoKmHistory: initial?.costoKmHistory,
       stato,
       sede: sede.trim() || 'Sede operativa',
       sedeId: sedeId || undefined,
@@ -1374,7 +1377,7 @@ function VehicleFormModal({
       open={open}
       onClose={onClose}
       title={initial ? 'Modifica veicolo' : 'Nuovo veicolo'}
-      subtitle="Dopo il salvataggio puoi aggiornare automaticamente il costo €/km dalle tabelle ACI."
+      subtitle="Dopo il salvataggio puoi gestire lo storico annuale €/km dalla scheda del veicolo."
       size="lg"
       footer={
         <>
@@ -1555,7 +1558,7 @@ function VehicleFormModal({
               className={`${inputClass} font-mono tabular-nums`}
             />
           </Field>
-          <Field label="Costo ACI (€/km)">
+          <Field label="Costo €/km attivo">
             <input
               type="text"
               inputMode="decimal"

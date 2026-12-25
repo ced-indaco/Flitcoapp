@@ -133,6 +133,25 @@ service cloud.firestore {
         && isNonEmptyString(data.aciInfo.fonteTitolo, 200)
         && data.aciInfo.nota is string && data.aciInfo.nota.size() <= 1000
         && isNonEmptyString(data.aciInfo.aggiornatoIl, 64)
+        && (!('fonte' in data.aciInfo) || data.aciInfo.fonte in ['manuale', 'tabelle_aci_anno', 'contratto_noleggio', 'calcolo_flitco'])
+        && isOptionalString(data.aciInfo, 'dataRilevazione', 32)
+      );
+    }
+
+    function isOptionalMileageRateHistory(data) {
+      return !('costoKmHistory' in data) || (
+        data.costoKmHistory is list
+        && data.costoKmHistory.size() <= 25
+        && (data.costoKmHistory.size() == 0 || (
+          data.costoKmHistory[0] is map
+          && data.costoKmHistory[0].keys().hasAll(['id', 'anno', 'costoPerKm', 'fonte', 'dataRilevazione', 'aggiornatoIl'])
+          && isValidId(data.costoKmHistory[0].id)
+          && data.costoKmHistory[0].anno is int && data.costoKmHistory[0].anno >= 2000 && data.costoKmHistory[0].anno <= 2100
+          && data.costoKmHistory[0].costoPerKm is number && data.costoKmHistory[0].costoPerKm >= 0 && data.costoKmHistory[0].costoPerKm <= 50
+          && data.costoKmHistory[0].fonte in ['manuale', 'tabelle_aci_anno', 'contratto_noleggio', 'calcolo_flitco']
+          && isNonEmptyString(data.costoKmHistory[0].dataRilevazione, 32)
+          && isNonEmptyString(data.costoKmHistory[0].aggiornatoIl, 64)
+        ))
       );
     }
 
@@ -164,7 +183,7 @@ service cloud.firestore {
           'dataImmatricolazione', 'numeroTelaio', 'motorizzazione', 'potenzaKw',
           'pneumaticiOmologati', 'scadenzaLocazione', 'schedaPdfUrl',
           'alimentazione', 'categoria', 'cilindrata', 'potenzaCv', 'posti',
-          'kmAttuali', 'costoKmAci', 'aciInfo', 'stato', 'sede', 'sedeId', 'immagineUrl',
+          'kmAttuali', 'costoKmAci', 'aciInfo', 'costoKmHistory', 'stato', 'sede', 'sedeId', 'immagineUrl',
           'note', 'dismissioneData', 'dismissioneMotivo', 'safetyLock', 'createdAt', 'updatedAt'
         ])
         && isOptionalString(data, 'id', 128)
@@ -188,6 +207,7 @@ service cloud.firestore {
         && data.kmAttuali is int && data.kmAttuali >= 0 && data.kmAttuali <= 2000000
         && data.costoKmAci is number && data.costoKmAci >= 0 && data.costoKmAci <= 50
         && isValidAciInfo(data)
+        && isOptionalMileageRateHistory(data)
         && data.stato in ['disponibile', 'prenotato', 'in_uso', 'manutenzione', 'dismesso']
         && isNonEmptyString(data.sede, 100)
         && (!('sedeId' in data) || isValidId(data.sedeId))
@@ -947,6 +967,96 @@ service cloud.firestore {
         && incoming().requireApprovalOnConflict is bool
         && incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(policyId);
+    }
+
+    // Collection: fines (Multe e rivalse — lettura completa solo Gestione/Admin; conducente solo proprie multe in sola lettura)
+    function isValidFineAuditLog(data) {
+      return 'auditLog' in data
+        && data.auditLog is list
+        && data.auditLog.size() >= 1
+        && data.auditLog.size() <= 30
+        && data.auditLog[0] is map
+        && data.auditLog[0].keys().hasAll(['data', 'autore', 'azione', 'dettaglio'])
+        && isNonEmptyString(data.auditLog[0].data, 64)
+        && isNonEmptyString(data.auditLog[0].autore, 160)
+        && isNonEmptyString(data.auditLog[0].azione, 80)
+        && data.auditLog[0].dettaglio is string && data.auditLog[0].dettaglio.size() <= 300;
+    }
+
+    function isValidOptionalMediaRef(data, field) {
+      return !(field in data) || (
+        data[field] is map
+        && data[field].keys().hasAll(['id', 'storagePath', 'fileName', 'mimeType', 'uploadedAt'])
+        && data[field].storagePath is string
+        && data[field].storagePath.size() <= 300
+        && !data[field].storagePath.matches('^data:.*')
+      );
+    }
+
+    function isValidFine(data) {
+      return data.keys().hasAll([
+          'vehicleId', 'targa', 'dataOraInfrazione', 'verbaleNumero', 'importo',
+          'scadenzaNotificaRicorso', 'statoNotifica', 'statoPagamento', 'statoRivalsa',
+          'driverEmail', 'auditLog', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'vehicleId', 'targa', 'dataOraInfrazione', 'luogo', 'descrizione',
+          'verbaleNumero', 'importo', 'scadenzaNotificaRicorso',
+          'statoNotifica', 'statoPagamento', 'statoRivalsa', 'importoRivalsa',
+          'driverId', 'driverNome', 'driverEmail', 'bookingId', 'handoverId',
+          'autoMatchedDriverId', 'autoMatchSource', 'motivoCambioConducente',
+          'allegatoRef', 'allegatoNota', 'allegatoUrl', 'note',
+          'auditLog', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.vehicleId)
+        && isNonEmptyString(data.targa, 20)
+        && isNonEmptyString(data.dataOraInfrazione, 32)
+        && isOptionalString(data, 'luogo', 200)
+        && isOptionalString(data, 'descrizione', 600)
+        && isNonEmptyString(data.verbaleNumero, 80)
+        && data.importo is number && data.importo >= 0 && data.importo <= 50000
+        && isNonEmptyString(data.scadenzaNotificaRicorso, 32)
+        && data.statoNotifica in ['da_notificare', 'notificata', 'contestata', 'chiusa']
+        && data.statoPagamento in ['da_pagare', 'pagata', 'rateizzata', 'prescritta']
+        && data.statoRivalsa in ['non_applicabile', 'in_corso', 'recuperata', 'assorbita_azienda']
+        && isOptionalNumber(data, 'importoRivalsa', 0, 50000)
+        && (!('driverId' in data) || isValidId(data.driverId))
+        && isOptionalString(data, 'driverNome', 140)
+        && data.driverEmail is string && data.driverEmail.size() <= 160
+        && (!('bookingId' in data) || isValidId(data.bookingId))
+        && (!('handoverId' in data) || isValidId(data.handoverId))
+        && (!('autoMatchedDriverId' in data) || isValidId(data.autoMatchedDriverId))
+        && (!('autoMatchSource' in data) || data.autoMatchSource in ['handover', 'booking', 'ravvicinata', 'nessuna'])
+        && isOptionalString(data, 'motivoCambioConducente', 300)
+        && isValidOptionalMediaRef(data, 'allegatoRef')
+        && isOptionalString(data, 'allegatoNota', 200)
+        && (!('allegatoUrl' in data) || (data.allegatoUrl is string && (data.allegatoUrl.size() == 0 || (data.allegatoUrl.size() <= 500 && data.allegatoUrl.matches('^https?://.*')))))
+        && isOptionalString(data, 'note', 1000)
+        && isValidFineAuditLog(data)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /fines/{fineId} {
+      allow get: if isValidId(fineId) && (
+        isGestione()
+        || (isVerified() && hasActiveUserDoc() && existing().driverEmail != '' && existing().driverEmail == request.auth.token.email.lower())
+      );
+      allow list: if isGestione()
+        || (isVerified() && hasActiveUserDoc() && resource.data.driverEmail != '' && resource.data.driverEmail == request.auth.token.email.lower());
+      allow create: if isGestione()
+        && isValidId(fineId)
+        && isValidFine(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/vehicles/$(incoming().vehicleId));
+      allow update: if isGestione()
+        && isValidId(fineId)
+        && isValidFine(incoming())
+        && incoming().vehicleId == existing().vehicleId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(fineId);
     }
   }
 }

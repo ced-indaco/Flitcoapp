@@ -12,6 +12,7 @@ import {
   History,
   LayoutDashboard,
   LogOut,
+  Scale,
   ScanLine,
   ShieldCheck,
   UserCog,
@@ -66,6 +67,7 @@ export function Sidebar({
     autisti: number;
     sedi: number;
     ocrPending: number;
+    multe?: number;
     registroPrenotazioni: number;
     utenti: number;
   };
@@ -107,6 +109,7 @@ export function Sidebar({
       label: 'Persone e Segnalazioni',
       items: [
         { id: 'incidenti', label: 'Incidenti', icon: AlertTriangle, count: counts.incidentiAperti },
+        { id: 'multe', label: 'Multe e rivalse', icon: Scale, count: counts.multe },
         { id: 'autisti', label: 'Autisti', icon: Users, count: counts.autisti },
         { id: 'utenti', label: 'Utenti', icon: UserCog, count: counts.utenti, hideForBase: true },
       ],
@@ -144,7 +147,7 @@ export function Sidebar({
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-6" aria-label="Menu principale">
         {groups.map((group) => {
           const visibleItems = group.items.filter((item) => {
-            if (accessRole === 'prenotazioni') return item.id === 'prenotazioni';
+            if (accessRole === 'prenotazioni') return item.id === 'prenotazioni' || item.id === 'multe';
             if (accessRole === 'base' && item.hideForBase) return false;
             return true;
           });
@@ -183,7 +186,7 @@ export function Sidebar({
                             className={`text-xs tabular-nums font-mono shrink-0 ${
                               isActive
                                 ? 'text-[#0b63e5]'
-                                : (item.id === 'incidenti' || item.id === 'scadenziario') && item.count > 0
+                                : (item.id === 'incidenti' || item.id === 'scadenziario' || item.id === 'multe') && item.count > 0
                                   ? 'text-[#b91c1c] font-semibold'
                                   : item.id === 'ocr' && item.count > 0
                                     ? 'text-[#b45309] font-semibold'

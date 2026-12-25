@@ -17,6 +17,7 @@ import {
   BookingWaitlistEntry,
   ChecklistItem,
   Driver,
+  FineRecord,
   FleetData,
   FuelLevel,
   FuelLogRecord,
@@ -26,6 +27,7 @@ import {
   InspectionRecord,
   InsuranceRecord,
   MaintenanceRecord,
+  MileageRateHistoryEntry,
   OcrDocumentRecord,
   OperatingSite,
   RoadTaxRecord,
@@ -35,6 +37,7 @@ import { ADMIN_EMAILS, auth } from './lib/firebase';
 import { createId, todayISO } from './lib/format';
 import {
   approveOrUpdateBookingStatusDoc,
+  batchUpdateVehicleRatesDoc,
   cancelBookingAtomic,
   createBookingAtomic,
   createHandoverImmutableDoc,
@@ -43,6 +46,7 @@ import {
   decommissionVehicleDoc,
   deleteAppUserDoc,
   deleteDriverDoc,
+  deleteFineDoc,
   deleteFuelLogDoc,
   deleteIncidentDoc,
   deleteInspectionDoc,
@@ -59,6 +63,7 @@ import {
   loadAllFleetData,
   loadBookingOnlyData,
   loadExtendedBookingData,
+  loadFinesForRole,
   markNotificationReadDoc,
   recordPickupAtomic,
   recordReturnAtomic,
@@ -71,6 +76,7 @@ import {
   updateWaitlistStatusDoc,
   upsertAppUserDoc,
   upsertDriverDoc,
+  upsertFineDoc,
   upsertFuelLogDoc,
   upsertIncidentDoc,
   upsertIncidentReportDoc,
@@ -116,6 +122,7 @@ import { DeadlinesView } from './components/views/DeadlinesView';
 import { FuelView } from './components/views/FuelView';
 import { OperatingSitesView } from './components/views/OperatingSitesView';
 import { OcrDocumentsView } from './components/views/OcrDocumentsView';
+import { FinesView } from './components/views/FinesView';
 import { BookingRegistryView } from './components/views/BookingRegistryView';
 import { UsersView } from './components/views/UsersView';
 import { ExportContabileModal } from './components/ExportContabileModal';
@@ -134,6 +141,7 @@ const SECTION_LABELS: Record<AppSection, string> = {
   scadenziario: 'Scadenziario',
   rifornimenti: 'Rifornimenti',
   ocr: 'Documenti OCR',
+  multe: 'Multe e rivalse',
   registro_prenotazioni: 'Registro prenotazioni',
   incidenti: 'Incidenti',
   dismessi: 'Veicoli dismessi',
@@ -189,6 +197,7 @@ export default function App() {
   const [incidentReports, setIncidentReports] = useState<IncidentReportRecord[]>([]);
   const [waitlist, setWaitlist] = useState<BookingWaitlistEntry[]>([]);
   const [notifications, setNotifications] = useState<BookingNotification[]>([]);
+  const [fines, setFines] = useState<FineRecord[]>([]);
   const [bookingPolicy, setBookingPolicy] = useState<BookingPolicy>(DEFAULT_BOOKING_POLICY);
   const [notifDrawerOpen, setNotifDrawerOpen] = useState(false);
   const [deadlineRules, setDeadlineRules] = useState<DeadlineRules>(() => loadDeadlineRules());
@@ -217,13 +226,15 @@ export default function App() {
     }, 4000);
   }, []);
 
-  const refreshData = useCallback(async (role: AccessRole) => {
+  const refreshData = useCallback(async (role: AccessRole, userEmail?: string | null) => {
     setLoadingData(true);
     setSyncError(null);
     try {
-      const [loaded, extended] = await Promise.all([
+      const effectiveEmail = userEmail ?? auth.currentUser?.email ?? null;
+      const [loaded, extended, loadedFines] = await Promise.all([
         role === 'prenotazioni' ? loadBookingOnlyData() : loadAllFleetData(),
         loadExtendedBookingData(role !== 'prenotazioni'),
+        loadFinesForRole(role, effectiveEmail),
       ]);
       setData(loaded);
       setHandovers(extended.handovers);
@@ -231,6 +242,7 @@ export default function App() {
       setWaitlist(extended.waitlist);
       setNotifications(extended.notifications);
       setBookingPolicy(extended.policy);
+      setFines(loadedFines);
       if (role === 'admin' || role === 'gestione') {
         const usersList = await listAppUsers();
         setAppUsers(usersList);
@@ -254,6 +266,7 @@ export default function App() {
         setIncidentReports([]);
         setWaitlist([]);
         setNotifications([]);
+        setFines([]);
         setAppUsers([]);
         setAuthReady(true);
         return;
@@ -280,7 +293,11 @@ export default function App() {
 
   // Restrizioni di navigazione per ruolo
   useEffect(() => {
-    if (accessRole === 'prenotazioni' && activeSection !== 'prenotazioni') {
+    if (
+      accessRole === 'prenotazioni' &&
+      activeSection !== 'prenotazioni' &&
+      activeSection !== 'multe'
+    ) {
       setActiveSection('prenotazioni');
     } else if (
       accessRole === 'base' &&
@@ -312,10 +329,11 @@ export default function App() {
       autisti: data.drivers.length,
       sedi: data.operatingSites.filter((s) => s.attiva).length,
       ocrPending: data.ocrDocuments.filter((d) => d.stato === 'pending_review').length,
+      multe: fines.filter((f) => f.statoNotifica === 'da_notificare' || f.statoPagamento === 'da_pagare').length,
       registroPrenotazioni: data.bookings.length,
       utenti: Math.max(ADMIN_EMAILS.length, appUsers.length),
     }),
-    [data, appUsers, urgentDeadlinesCount, incidentReports],
+    [data, appUsers, urgentDeadlinesCount, incidentReports, fines],
   );
 
   const unreadNotifCount = useMemo(() => {
@@ -397,19 +415,87 @@ export default function App() {
     }
   };
 
-  const handleUpdateAci = async (vehicleId: string, costoKm: number, info?: AciCostInfo) => {
+  const handleUpdateAci = async (
+    vehicleId: string,
+    costoKm: number,
+    info?: AciCostInfo,
+    history?: MileageRateHistoryEntry[],
+  ) => {
     if (!canEdit) return;
     try {
-      await updateVehicleAciDoc(vehicleId, costoKm, info);
+      await updateVehicleAciDoc(vehicleId, costoKm, info, history);
       setData((prev) => ({
         ...prev,
         vehicles: prev.vehicles.map((v) =>
-          v.id === vehicleId ? { ...v, costoKmAci: costoKm, aciInfo: info ?? v.aciInfo } : v,
+          v.id === vehicleId
+            ? {
+                ...v,
+                costoKmAci: costoKm,
+                aciInfo: info ?? v.aciInfo,
+                costoKmHistory: history ?? v.costoKmHistory,
+              }
+            : v,
         ),
       }));
-      notify(`Costo ACI aggiornato (${costoKm.toFixed(4)} €/km).`);
+      notify(`Tariffa €/km salvata nello storico (${costoKm.toFixed(4)} €/km).`);
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Errore aggiornamento ACI.');
+      notify(err instanceof Error ? err.message : 'Errore salvataggio tariffa €/km.');
+    }
+  };
+
+  const handleBatchUpdateRates = async (
+    updates: Array<{
+      vehicleId: string;
+      costoKmAci: number;
+      aciInfo: AciCostInfo;
+      costoKmHistory: MileageRateHistoryEntry[];
+    }>,
+  ) => {
+    if (!canEdit || updates.length === 0) return;
+    try {
+      await batchUpdateVehicleRatesDoc(updates);
+      const map = new Map(updates.map((u) => [u.vehicleId, u]));
+      setData((prev) => ({
+        ...prev,
+        vehicles: prev.vehicles.map((v) => {
+          const upd = map.get(v.id);
+          return upd
+            ? {
+                ...v,
+                costoKmAci: upd.costoKmAci,
+                aciInfo: upd.aciInfo,
+                costoKmHistory: upd.costoKmHistory,
+              }
+            : v;
+        }),
+      }));
+      notify(`Importate tariffe €/km per ${updates.length} veicoli.`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Errore importazione tariffe €/km.');
+    }
+  };
+
+  const handleSaveFine = async (fine: FineRecord, isCreate: boolean) => {
+    if (!canEdit) return;
+    try {
+      await upsertFineDoc(fine, isCreate);
+      setFines((prev) =>
+        isCreate ? [fine, ...prev] : prev.map((f) => (f.id === fine.id ? fine : f)),
+      );
+      notify(`Verbale ${fine.verbaleNumero} salvato.`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Errore salvataggio verbale.');
+    }
+  };
+
+  const handleDeleteFine = async (fineId: string) => {
+    if (!isAdmin) return;
+    try {
+      await deleteFineDoc(fineId);
+      setFines((prev) => prev.filter((f) => f.id !== fineId));
+      notify('Verbale eliminato.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Errore eliminazione verbale.');
     }
   };
 
@@ -1798,6 +1884,13 @@ export default function App() {
                   onUnlockVehicle={handleUnlockVehicle}
                   initialSiteFilter={siteFilterForVehicles}
                   onConsumeSiteFilter={() => setSiteFilterForVehicles(null)}
+                  fuelLogs={data.fuelLogs}
+                  maintenance={data.maintenance}
+                  inspections={data.inspections}
+                  insurances={data.insurances}
+                  roadTaxes={data.roadTaxes}
+                  actorEmail={user?.email}
+                  onBatchUpdateRates={handleBatchUpdateRates}
                 />
               ) : null}
 
@@ -1935,6 +2028,22 @@ export default function App() {
                   onApprove={handleApproveOcrDocument}
                   onReject={handleRejectOcrDocument}
                   onDelete={handleDeleteOcrDocument}
+                />
+              ) : null}
+
+              {activeSection === 'multe' ? (
+                <FinesView
+                  fines={fines}
+                  vehicles={data.vehicles}
+                  drivers={data.drivers}
+                  bookings={data.bookings}
+                  handovers={handovers}
+                  canEdit={canEdit}
+                  isAdmin={isAdmin}
+                  currentUserId={user.uid}
+                  currentUserEmail={user.email}
+                  onSaveFine={handleSaveFine}
+                  onDeleteFine={handleDeleteFine}
                 />
               ) : null}
 

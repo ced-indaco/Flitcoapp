@@ -13,6 +13,7 @@ export type AppSection =
   | 'rifornimenti'
   | 'sedi'
   | 'ocr'
+  | 'multe'
   | 'registro_prenotazioni'
   | 'utenti';
 
@@ -56,6 +57,27 @@ export interface AciSourceLink {
   title?: string;
 }
 
+export type MileageRateSource =
+  | 'manuale'
+  | 'tabelle_aci_anno'
+  | 'contratto_noleggio'
+  | 'calcolo_flitco';
+
+export interface MileageRateHistoryEntry {
+  id: string;
+  anno: number;
+  costoPerKm: number;
+  fonte: MileageRateSource;
+  dataRilevazione: string;
+  fasciaKm?: number;
+  quotaFissaPerKm?: number;
+  quotaVariabilePerKm?: number;
+  voce?: string;
+  note?: string;
+  aggiornatoIl: string;
+  aggiornatoDa?: string;
+}
+
 export interface AciCostInfo {
   costoPerKm: number;
   quotaFissaPerKm?: number;
@@ -68,6 +90,8 @@ export interface AciCostInfo {
   sources?: AciSourceLink[];
   nota: string;
   aggiornatoIl: string;
+  fonte?: MileageRateSource;
+  dataRilevazione?: string;
 }
 
 export interface SafetyLock {
@@ -103,6 +127,7 @@ export interface Vehicle {
   kmAttuali: number;
   costoKmAci: number;
   aciInfo?: AciCostInfo;
+  costoKmHistory?: MileageRateHistoryEntry[];
   stato: VehicleStatus;
   sede: string;
   sedeId?: string;
@@ -490,6 +515,49 @@ export interface BookingPolicy {
   updatedBy?: string;
 }
 
+export type FineNotificationStatus = 'da_notificare' | 'notificata' | 'contestata' | 'chiusa';
+export type FinePaymentStatus = 'da_pagare' | 'pagata' | 'rateizzata' | 'prescritta';
+export type FineRecourseStatus = 'non_applicabile' | 'in_corso' | 'recuperata' | 'assorbita_azienda';
+export type FineAutoMatchSource = 'handover' | 'booking' | 'ravvicinata' | 'nessuna';
+
+export interface FineAuditEntry {
+  data: string;
+  autore: string;
+  azione: string;
+  dettaglio: string;
+}
+
+export interface FineRecord {
+  id: string;
+  vehicleId: string;
+  targa: string;
+  dataOraInfrazione: string;
+  luogo?: string;
+  descrizione?: string;
+  verbaleNumero: string;
+  importo: number;
+  scadenzaNotificaRicorso: string;
+  statoNotifica: FineNotificationStatus;
+  statoPagamento: FinePaymentStatus;
+  statoRivalsa: FineRecourseStatus;
+  importoRivalsa?: number;
+  driverId?: string;
+  driverNome?: string;
+  driverEmail: string;
+  bookingId?: string;
+  handoverId?: string;
+  autoMatchedDriverId?: string;
+  autoMatchSource?: FineAutoMatchSource;
+  motivoCambioConducente?: string;
+  allegatoRef?: MediaRef;
+  allegatoNota?: string;
+  allegatoUrl?: string;
+  note?: string;
+  auditLog: FineAuditEntry[];
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface FleetData {
   vehicles: Vehicle[];
   drivers: Driver[];
@@ -506,4 +574,5 @@ export interface FleetData {
   incidentReports?: IncidentReportRecord[];
   bookingWaitlist?: BookingWaitlistEntry[];
   bookingNotifications?: BookingNotification[];
+  fines?: FineRecord[];
 }

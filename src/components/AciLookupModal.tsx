@@ -1,7 +1,25 @@
-import React, { useEffect, useState } from 'react';
-import { ExternalLink, RefreshCw } from 'lucide-react';
-import { AciCostInfo, Vehicle } from '../types/fleet';
-import { formatAciRate, formatDateTime } from '../lib/format';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Calculator, CheckCircle2, History, Info } from 'lucide-react';
+import {
+  AciCostInfo,
+  FuelLogRecord,
+  InspectionRecord,
+  InsuranceRecord,
+  MaintenanceRecord,
+  MileageRateHistoryEntry,
+  MileageRateSource,
+  RoadTaxRecord,
+  Vehicle,
+} from '../types/fleet';
+import {
+  FlitcoEstimateResult,
+  MILEAGE_RATE_SOURCE_LABELS,
+  appendRateHistoryEntry,
+  buildAciInfoFromHistoryEntry,
+  estimateMileageCostFromFlitco,
+  getVehicleRateHistory,
+} from '../lib/mileageRates';
+import { formatAciRate, formatDate, formatEuro, todayISO } from '../lib/format';
 import { Field, Modal, btnPrimaryClass, btnSecondaryClass, inputClass } from './ui';
 
 export function AciLookupModal({
@@ -9,79 +27,159 @@ export function AciLookupModal({
   vehicle,
   onClose,
   onApply,
+  fuelLogs = [],
+  maintenance = [],
+  inspections = [],
+  insurances = [],
+  roadTaxes = [],
+  actorEmail,
 }: {
   open: boolean;
   vehicle: Vehicle | null;
   onClose: () => void;
-  onApply: (vehicleId: string, costoKm: number, info?: AciCostInfo) => void;
+  onApply: (
+    vehicleId: string,
+    costoKm: number,
+    info?: AciCostInfo,
+    history?: MileageRateHistoryEntry[],
+  ) => void;
+  fuelLogs?: FuelLogRecord[];
+  maintenance?: MaintenanceRecord[];
+  inspections?: InspectionRecord[];
+  insurances?: InsuranceRecord[];
+  roadTaxes?: RoadTaxRecord[];
+  actorEmail?: string | null;
 }) {
-  const [marca, setMarca] = useState('');
-  const [modello, setModello] = useState('');
-  const [allestimento, setAllestimento] = useState('');
-  const [alimentazione, setAlimentazione] = useState('');
-  const [anno, setAnno] = useState('');
-  const [kmAnnui, setKmAnnui] = useState('15000');
-  const [loading, setLoading] = useState(false);
+  const currentYear = new Date().getFullYear();
+  const [anno, setAnno] = useState(String(currentYear));
+  const [costoValue, setCostoValue] = useState('');
+  const [fonte, setFonte] = useState<MileageRateSource>('tabelle_aci_anno');
+  const [dataRilevazione, setDataRilevazione] = useState(todayISO());
+  const [fasciaKm, setFasciaKm] = useState('15000');
+  const [quotaFissa, setQuotaFissa] = useState('');
+  const [quotaVariabile, setQuotaVariabile] = useState('');
+  const [note, setNote] = useState('');
+  const [setAsActive, setSetAsActive] = useState(true);
+  const [estimate, setEstimate] = useState<FlitcoEstimateResult | null>(null);
   const [error, setError] = useState('');
-  const [result, setResult] = useState<AciCostInfo | null>(null);
-  const [manualValue, setManualValue] = useState('');
 
   useEffect(() => {
     if (open && vehicle) {
-      setMarca(vehicle.marca);
-      setModello(vehicle.modello);
-      setAllestimento(vehicle.allestimento || '');
-      setAlimentazione(vehicle.alimentazione);
-      setAnno(String(vehicle.anno));
-      setKmAnnui(String(vehicle.aciInfo?.fasciaKm || 15000));
-      setResult(vehicle.aciInfo || null);
-      setManualValue(vehicle.costoKmAci > 0 ? vehicle.costoKmAci.toFixed(4) : '');
+      const targetYear = vehicle.aciInfo?.annoTabella || currentYear;
+      setAnno(String(targetYear));
+      setCostoValue(vehicle.costoKmAci > 0 ? vehicle.costoKmAci.toFixed(4) : '');
+      setFonte(vehicle.aciInfo?.fonte || 'manuale');
+      setDataRilevazione(vehicle.aciInfo?.dataRilevazione || todayISO());
+      setFasciaKm(String(vehicle.aciInfo?.fasciaKm || 15000));
+      setQuotaFissa(
+        vehicle.aciInfo?.quotaFissaPerKm ? vehicle.aciInfo.quotaFissaPerKm.toFixed(4) : '',
+      );
+      setQuotaVariabile(
+        vehicle.aciInfo?.quotaVariabilePerKm
+          ? vehicle.aciInfo.quotaVariabilePerKm.toFixed(4)
+          : '',
+      );
+      setNote(vehicle.aciInfo?.nota || '');
+      setSetAsActive(true);
+      setEstimate(null);
       setError('');
     }
-  }, [open, vehicle]);
+  }, [open, vehicle, currentYear]);
+
+  const history = useMemo(() => (vehicle ? getVehicleRateHistory(vehicle) : []), [vehicle]);
+
+  const parsedYear = Number(anno) || currentYear;
+  const hasEntryForYear = useMemo(
+    () => history.some((entry) => entry.anno === parsedYear),
+    [history, parsedYear],
+  );
 
   if (!vehicle) return null;
 
-  const handleSearchAci = async () => {
+  const handleComputeFlitcoEstimate = () => {
     setError('');
-    setLoading(true);
-    try {
-      const response = await fetch('/api/aci-cost', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          marca,
-          modello,
-          allestimento,
-          alimentazione,
-          anno: Number(anno) || undefined,
-          kmAnnui: Number(kmAnnui) || 15000,
-          cilindrata: vehicle.cilindrata,
-          potenzaCv: vehicle.potenzaCv,
-        }),
-      });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || 'Errore nella ricerca delle tabelle ACI.');
-      }
-      setResult(data as AciCostInfo);
-      if (typeof data.costoPerKm === 'number' && data.costoPerKm > 0) {
-        setManualValue(data.costoPerKm.toFixed(4));
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Errore imprevisto durante la verifica ACI.');
-    } finally {
-      setLoading(false);
+    const result = estimateMileageCostFromFlitco({
+      vehicle,
+      year: parsedYear,
+      fuelLogs,
+      maintenance,
+      inspections,
+      insurances,
+      roadTaxes,
+    });
+    setEstimate(result);
+    if (result.valid) {
+      setCostoValue(result.costoPerKm.toFixed(4));
+      setQuotaFissa(result.quotaFissaPerKm > 0 ? result.quotaFissaPerKm.toFixed(4) : '');
+      setQuotaVariabile(result.quotaVariabilePerKm > 0 ? result.quotaVariabilePerKm.toFixed(4) : '');
+      setFonte('calcolo_flitco');
+      setDataRilevazione(todayISO());
+      setNote(
+        `Stima interna FLITCO su ${result.kmPercorsi.toLocaleString('it-IT')} km (${formatEuro(result.totaleComplessivo)} totali). Non è una tariffa ACI ufficiale.`,
+      );
     }
   };
 
+  const handleSelectHistoryRow = (entry: MileageRateHistoryEntry) => {
+    setAnno(String(entry.anno));
+    setCostoValue(entry.costoPerKm.toFixed(4));
+    setFonte(entry.fonte);
+    setDataRilevazione(entry.dataRilevazione || todayISO());
+    setFasciaKm(String(entry.fasciaKm || 15000));
+    setQuotaFissa(entry.quotaFissaPerKm ? entry.quotaFissaPerKm.toFixed(4) : '');
+    setQuotaVariabile(entry.quotaVariabilePerKm ? entry.quotaVariabilePerKm.toFixed(4) : '');
+    setNote(entry.note || '');
+    setError('');
+  };
+
   const handleApply = () => {
-    const parsed = Number(manualValue.replace(',', '.'));
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      setError('Inserisci un valore €/km valido maggiore di zero.');
+    setError('');
+    const parsedCost = Number(costoValue.replace(',', '.'));
+    if (!Number.isFinite(parsedCost) || parsedCost <= 0 || parsedCost > 50) {
+      setError('Inserisci un costo €/km valido compreso tra 0,0001 e 50,0000.');
       return;
     }
-    onApply(vehicle.id, parsed, result || undefined);
+    if (!Number.isFinite(parsedYear) || parsedYear < 2000 || parsedYear > 2100) {
+      setError('Inserisci un anno di riferimento valido (es. 2026 o 2027).');
+      return;
+    }
+    const parsedFissa = quotaFissa.trim() ? Number(quotaFissa.replace(',', '.')) : undefined;
+    const parsedVar = quotaVariabile.trim() ? Number(quotaVariabile.replace(',', '.')) : undefined;
+
+    const updatedHistory = appendRateHistoryEntry(history, {
+      anno: parsedYear,
+      costoPerKm: parsedCost,
+      fonte,
+      dataRilevazione: dataRilevazione || todayISO(),
+      fasciaKm: Number(fasciaKm) || 15000,
+      quotaFissaPerKm:
+        parsedFissa !== undefined && Number.isFinite(parsedFissa) && parsedFissa >= 0
+          ? parsedFissa
+          : undefined,
+      quotaVariabilePerKm:
+        parsedVar !== undefined && Number.isFinite(parsedVar) && parsedVar >= 0
+          ? parsedVar
+          : undefined,
+      voce: `${vehicle.marca} ${vehicle.modello}`,
+      note: note.trim() || undefined,
+      aggiornatoDa: actorEmail ? actorEmail.trim().toLowerCase() : undefined,
+    });
+
+    const savedEntry =
+      updatedHistory.find(
+        (e) =>
+          e.anno === Math.round(parsedYear) &&
+          e.fonte === fonte &&
+          e.dataRilevazione === (dataRilevazione || todayISO()),
+      ) || updatedHistory[0];
+
+    const shouldUpdateActive = setAsActive || vehicle.costoKmAci <= 0;
+    const activeCost = shouldUpdateActive ? savedEntry.costoPerKm : vehicle.costoKmAci;
+    const activeInfo = shouldUpdateActive
+      ? buildAciInfoFromHistoryEntry(vehicle, savedEntry)
+      : vehicle.aciInfo;
+
+    onApply(vehicle.id, activeCost, activeInfo, updatedHistory);
     onClose();
   };
 
@@ -89,7 +187,7 @@ export function AciLookupModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="Costo chilometrico ACI"
+      title="Costo chilometrico e storico tariffe"
       subtitle={`${vehicle.targa} · ${vehicle.marca} ${vehicle.modello}`}
       size="lg"
       footer={
@@ -98,71 +196,23 @@ export function AciLookupModal({
             Annulla
           </button>
           <button type="button" onClick={handleApply} className={btnPrimaryClass}>
-            Applica al veicolo
+            Salva tariffa nello storico
           </button>
         </>
       }
     >
       <div className="space-y-5">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Field label="Marca" required>
-            <input value={marca} onChange={(e) => setMarca(e.target.value)} className={inputClass} />
-          </Field>
-          <Field label="Modello" required>
-            <input value={modello} onChange={(e) => setModello(e.target.value)} className={inputClass} />
-          </Field>
-          <Field label="Allestimento / Versione">
-            <input
-              value={allestimento}
-              onChange={(e) => setAllestimento(e.target.value)}
-              placeholder="es. 1.5 eTSI Life DSG"
-              className={inputClass}
-            />
-          </Field>
-          <Field label="Alimentazione">
-            <input
-              value={alimentazione}
-              onChange={(e) => setAlimentazione(e.target.value)}
-              className={inputClass}
-            />
-          </Field>
-          <Field label="Anno immatricolazione">
-            <input
-              type="number"
-              value={anno}
-              onChange={(e) => setAnno(e.target.value)}
-              className={`${inputClass} font-mono tabular-nums`}
-            />
-          </Field>
-          <Field label="Percorrenza annua di riferimento (km)">
-            <select
-              value={kmAnnui}
-              onChange={(e) => setKmAnnui(e.target.value)}
-              className={inputClass}
-            >
-              <option value="10000">10.000 km/anno</option>
-              <option value="15000">15.000 km/anno (standard fringe benefit)</option>
-              <option value="20000">20.000 km/anno</option>
-              <option value="25000">25.000 km/anno</option>
-              <option value="30000">30.000 km/anno</option>
-            </select>
-          </Field>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <p className="text-xs text-[#5b6472]">
-            Ricerca online nelle tabelle ufficiali ACI (aci.it) e fonti Motorizzazione / Gazzetta Ufficiale.
-          </p>
-          <button
-            type="button"
-            onClick={handleSearchAci}
-            disabled={loading || !marca.trim() || !modello.trim()}
-            className={btnPrimaryClass}
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-            {loading ? 'Consultazione ACI...' : 'Recupera da ACI'}
-          </button>
-        </div>
+        {!hasEntryForYear ? (
+          <div className="p-3.5 rounded-lg bg-[#fffbeb] border border-[#fde68a] flex items-start gap-2.5 text-xs text-[#92400e]">
+            <Info className="w-4 h-4 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">Nessuna tariffa salvata per l’anno {parsedYear}</p>
+              <p className="mt-0.5">
+                Puoi inserire il valore manualmente qui sotto, importare una tabella CSV/JSON in blocco dalla schermata Veicoli oppure generare una stima interna basata sullo storico FLITCO.
+              </p>
+            </div>
+          </div>
+        ) : null}
 
         {error ? (
           <div className="p-3.5 rounded-lg bg-[#fef2f2] border border-[#fecaca] text-sm text-[#991b1b]">
@@ -170,80 +220,229 @@ export function AciLookupModal({
           </div>
         ) : null}
 
-        {result ? (
-          <div className="p-4 rounded-xl border border-[#e4e7ec] bg-[#fafbfc] space-y-3">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <div>
-                <p className="text-xs font-medium text-[#5b6472]">
-                  Tabella ACI {result.annoTabella} · {result.fasciaKm.toLocaleString('it-IT')} km/anno
-                </p>
-                <p className="text-sm font-semibold text-[#111827] mt-0.5">{result.voceAci}</p>
-              </div>
-              <p className="text-xl font-bold font-mono tabular-nums text-[#1d4ed8]">
-                {formatAciRate(result.costoPerKm)}
-              </p>
-            </div>
-
-            {(result.quotaFissaPerKm || result.quotaVariabilePerKm) ? (
-              <div className="grid grid-cols-2 gap-4 pt-2 border-t border-[#e4e7ec] text-xs">
-                <div>
-                  <span className="text-[#5b6472]">Quota fissa stimata</span>
-                  <p className="font-mono tabular-nums font-semibold text-[#111827] mt-0.5">
-                    {result.quotaFissaPerKm ? formatAciRate(result.quotaFissaPerKm) : '—'}
-                  </p>
-                </div>
-                <div>
-                  <span className="text-[#5b6472]">Quota variabile stimata</span>
-                  <p className="font-mono tabular-nums font-semibold text-[#111827] mt-0.5">
-                    {result.quotaVariabilePerKm ? formatAciRate(result.quotaVariabilePerKm) : '—'}
-                  </p>
-                </div>
-              </div>
-            ) : null}
-
-            <p className="text-xs text-[#475467] leading-relaxed">{result.nota}</p>
-
-            {result.sources && result.sources.length > 0 ? (
-              <div className="pt-2 border-t border-[#e4e7ec]">
-                <p className="text-xs font-semibold text-[#344054] mb-1.5">Fonti consultate</p>
-                <ul className="space-y-1">
-                  {result.sources.map((src) => (
-                    <li key={src.url}>
-                      <a
-                        href={src.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 text-xs text-[#1d4ed8] hover:underline break-all"
-                      >
-                        <ExternalLink className="w-3 h-3 shrink-0" />
-                        <span>{src.title || src.url}</span>
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-
-            <p className="text-xs text-[#667085]">
-              Ultimo aggiornamento: {formatDateTime(result.aggiornatoIl)}
-            </p>
-          </div>
-        ) : null}
-
-        <div className="pt-3 border-t border-[#e4e7ec]">
-          <Field
-            label="Valore €/km da applicare al veicolo"
-            hint="Precompilato automaticamente dal recupero ACI oppure modificabile manualmente."
-          >
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <Field label="Anno di riferimento" required>
+            <input
+              type="number"
+              min={2000}
+              max={2100}
+              value={anno}
+              onChange={(e) => setAnno(e.target.value)}
+              className={`${inputClass} font-mono tabular-nums`}
+            />
+          </Field>
+          <Field label="Costo €/km" required hint="Supporta punto o virgola (es. 0,5420).">
             <input
               type="text"
               inputMode="decimal"
-              value={manualValue}
-              onChange={(e) => setManualValue(e.target.value)}
+              value={costoValue}
+              onChange={(e) => setCostoValue(e.target.value)}
               placeholder="es. 0.5420"
-              className={`${inputClass} font-mono tabular-nums max-w-xs`}
+              className={`${inputClass} font-mono tabular-nums`}
             />
           </Field>
+          <Field label="Fonte della tariffa" required>
+            <select
+              value={fonte}
+              onChange={(e) => setFonte(e.target.value as MileageRateSource)}
+              className={inputClass}
+            >
+              {(Object.keys(MILEAGE_RATE_SOURCE_LABELS) as MileageRateSource[]).map((k) => (
+                <option key={k} value={k}>
+                  {MILEAGE_RATE_SOURCE_LABELS[k]}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Data rilevazione" required>
+            <input
+              type="date"
+              value={dataRilevazione}
+              onChange={(e) => setDataRilevazione(e.target.value)}
+              className={inputClass}
+            />
+          </Field>
+          <Field label="Fascia percorrenza annua (km)">
+            <select
+              value={fasciaKm}
+              onChange={(e) => setFasciaKm(e.target.value)}
+              className={inputClass}
+            >
+              <option value="10000">10.000 km/anno</option>
+              <option value="15000">15.000 km/anno</option>
+              <option value="20000">20.000 km/anno</option>
+              <option value="25000">25.000 km/anno</option>
+              <option value="30000">30.000 km/anno</option>
+            </select>
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Quota fissa (€/km)">
+              <input
+                type="text"
+                inputMode="decimal"
+                value={quotaFissa}
+                onChange={(e) => setQuotaFissa(e.target.value)}
+                placeholder="opzionale"
+                className={`${inputClass} font-mono tabular-nums`}
+              />
+            </Field>
+            <Field label="Quota var. (€/km)">
+              <input
+                type="text"
+                inputMode="decimal"
+                value={quotaVariabile}
+                onChange={(e) => setQuotaVariabile(e.target.value)}
+                placeholder="opzionale"
+                className={`${inputClass} font-mono tabular-nums`}
+              />
+            </Field>
+          </div>
+        </div>
+
+        <Field label="Note / riferimento tabella o contratto">
+          <input
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="es. Tabella ACI 2026 pagina 14 / Canone contratto NLT"
+            className={inputClass}
+          />
+        </Field>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-[#fafbfc] border border-[#e4e7ec]">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-[#111827]">
+              Stima interna basata sui dati FLITCO
+            </p>
+            <p className="text-[11px] text-[#5b6472] mt-0.5">
+              Calcola un €/km indicativo da rifornimenti, manutenzioni e costi fissi registrati. Non è una tariffa ACI ufficiale.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleComputeFlitcoEstimate}
+            className={`${btnSecondaryClass} shrink-0 text-xs`}
+          >
+            <Calculator className="w-4 h-4 text-[#0b63e5]" />
+            Calcola da storico FLITCO
+          </button>
+        </div>
+
+        {estimate ? (
+          <div
+            className={`p-3.5 rounded-xl border text-xs space-y-2 ${
+              estimate.valid
+                ? 'bg-[#eff4ff] border-[#bfdbfe] text-[#1e3a8a]'
+                : 'bg-[#fffbeb] border-[#fde68a] text-[#92400e]'
+            }`}
+          >
+            <div className="flex items-start gap-2">
+              {estimate.valid ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-[#0b63e5]" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              )}
+              <div className="flex-1">
+                <p className="font-semibold">
+                  {estimate.valid
+                    ? `Stima interna calcolata: ${formatAciRate(estimate.costoPerKm)} (NON ACI ufficiale)`
+                    : 'Dati insufficienti per la stima interna'}
+                </p>
+                <p className="mt-0.5">{estimate.message}</p>
+              </div>
+            </div>
+            {estimate.totaleComplessivo > 0 ? (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-current/15 font-mono tabular-nums">
+                <div>
+                  <span className="opacity-75 block font-sans">Carburante</span>
+                  <span className="font-semibold">{formatEuro(estimate.totaleCarburante)}</span>
+                </div>
+                <div>
+                  <span className="opacity-75 block font-sans">Manutenzioni</span>
+                  <span className="font-semibold">{formatEuro(estimate.totaleManutenzioni)}</span>
+                </div>
+                <div>
+                  <span className="opacity-75 block font-sans">Assic. + Bollo</span>
+                  <span className="font-semibold">{formatEuro(estimate.totaleFissi)}</span>
+                </div>
+                <div>
+                  <span className="opacity-75 block font-sans">Km osservati</span>
+                  <span className="font-semibold">
+                    {estimate.kmPercorsi > 0 ? `${estimate.kmPercorsi.toLocaleString('it-IT')} km` : '—'}
+                  </span>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        <label className="inline-flex items-center gap-2 text-xs text-[#344054] cursor-pointer">
+          <input
+            type="checkbox"
+            checked={setAsActive}
+            onChange={(e) => setSetAsActive(e.target.checked)}
+            className="rounded border-[#d0d5dd] text-[#0b63e5] focus:ring-[#0b63e5]"
+          />
+          Imposta anche come tariffa attiva corrente del veicolo (usata per le nuove stime km)
+        </label>
+
+        <div className="pt-3 border-t border-[#e4e7ec] space-y-2">
+          <p className="text-xs font-semibold text-[#344054] inline-flex items-center gap-1.5">
+            <History className="w-3.5 h-3.5" />
+            Storico tariffe per anno ({history.length})
+          </p>
+          {history.length === 0 ? (
+            <p className="text-xs text-[#667085] bg-[#fafbfc] border border-[#e4e7ec] rounded-lg p-3">
+              Ancora nessuna tariffa storicizzata per questo veicolo.
+            </p>
+          ) : (
+            <div className="border border-[#e4e7ec] rounded-xl overflow-hidden">
+              <div className="overflow-x-auto max-h-48">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="bg-[#fafbfc] border-b border-[#e4e7ec] text-left text-[#5b6472]">
+                      <th className="py-2 px-3">Anno</th>
+                      <th className="py-2 px-3">Costo €/km</th>
+                      <th className="py-2 px-3">Fonte</th>
+                      <th className="py-2 px-3">Rilevazione</th>
+                      <th className="py-2 px-3 text-right">Riusa</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#eef0f4]">
+                    {history.map((entry) => (
+                      <tr key={entry.id} className="hover:bg-[#fafbfc]">
+                        <td className="py-2 px-3 font-mono font-semibold text-[#111827]">
+                          {entry.anno}
+                        </td>
+                        <td className="py-2 px-3 font-mono tabular-nums font-semibold text-[#0b63e5]">
+                          {formatAciRate(entry.costoPerKm)}
+                        </td>
+                        <td className="py-2 px-3 text-[#344054]">
+                          {MILEAGE_RATE_SOURCE_LABELS[entry.fonte] || entry.fonte}
+                          {entry.fonte === 'calcolo_flitco' ? (
+                            <span className="ml-1 text-[10px] text-[#b45309] font-medium">
+                              (stima interna)
+                            </span>
+                          ) : null}
+                        </td>
+                        <td className="py-2 px-3 font-mono text-[#667085]">
+                          {formatDate(entry.dataRilevazione)}
+                        </td>
+                        <td className="py-2 px-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectHistoryRow(entry)}
+                            className="text-[#0b63e5] hover:underline font-medium"
+                          >
+                            Carica
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </Modal>

@@ -9,6 +9,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import {
@@ -21,6 +22,7 @@ import {
   BookingWaitlistEntry,
   ChecklistItem,
   Driver,
+  FineRecord,
   FleetData,
   FuelLevel,
   FuelLogRecord,
@@ -31,6 +33,7 @@ import {
   InsuranceRecord,
   MaintenanceRecord,
   MediaRef,
+  MileageRateHistoryEntry,
   OcrDocumentRecord,
   OperatingSite,
   RoadTaxRecord,
@@ -95,7 +98,40 @@ function sanitizeAciInfo(info?: AciCostInfo): Record<string, unknown> | undefine
     sources: Array.isArray(info.sources) ? info.sources.slice(0, 10) : undefined,
     nota: (info.nota || '').trim().slice(0, 1000),
     aggiornatoIl: clip(info.aggiornatoIl, 64) || new Date().toISOString(),
+    fonte: info.fonte,
+    dataRilevazione: clip(info.dataRilevazione, 32),
   });
+}
+
+function sanitizeMileageRateHistory(
+  history?: MileageRateHistoryEntry[],
+): Array<Record<string, unknown>> | undefined {
+  if (!Array.isArray(history)) return undefined;
+  return history.slice(0, 25).map((entry) =>
+    cleanObject({
+      id: sanitizeId(entry.id || `rate-${entry.anno}`),
+      anno: Math.round(Math.min(2100, Math.max(2000, Number(entry.anno) || new Date().getFullYear()))),
+      costoPerKm: Math.round(Math.max(0, Math.min(50, Number(entry.costoPerKm) || 0)) * 10000) / 10000,
+      fonte: entry.fonte,
+      dataRilevazione: clip(entry.dataRilevazione, 32) || new Date().toISOString().slice(0, 10),
+      fasciaKm:
+        entry.fasciaKm !== undefined && Number.isFinite(entry.fasciaKm)
+          ? Math.round(Math.max(1000, Math.min(200000, entry.fasciaKm)))
+          : undefined,
+      quotaFissaPerKm:
+        typeof entry.quotaFissaPerKm === 'number' && Number.isFinite(entry.quotaFissaPerKm)
+          ? Math.round(Math.max(0, Math.min(50, entry.quotaFissaPerKm)) * 10000) / 10000
+          : undefined,
+      quotaVariabilePerKm:
+        typeof entry.quotaVariabilePerKm === 'number' && Number.isFinite(entry.quotaVariabilePerKm)
+          ? Math.round(Math.max(0, Math.min(50, entry.quotaVariabilePerKm)) * 10000) / 10000
+          : undefined,
+      voce: clip(entry.voce, 240),
+      note: clip(entry.note, 500),
+      aggiornatoIl: clip(entry.aggiornatoIl, 64) || new Date().toISOString(),
+      aggiornatoDa: clip(entry.aggiornatoDa?.toLowerCase(), 160),
+    }),
+  );
 }
 
 function serializeVehicle(v: Vehicle, isCreate: boolean): Record<string, unknown> {
@@ -130,6 +166,7 @@ function serializeVehicle(v: Vehicle, isCreate: boolean): Record<string, unknown
     kmAttuali: Math.round(Math.max(0, Math.min(2000000, Number(v.kmAttuali) || 0))),
     costoKmAci: Math.max(0, Math.min(50, Number(v.costoKmAci) || 0)),
     aciInfo: sanitizeAciInfo(v.aciInfo),
+    costoKmHistory: sanitizeMileageRateHistory(v.costoKmHistory),
     stato: v.stato,
     sede: clip(v.sede, 100) || 'Sede principale',
     sedeId: v.sedeId ? sanitizeId(v.sedeId) : undefined,
@@ -829,6 +866,7 @@ export async function updateVehicleAciDoc(
   vehicleId: string,
   costoKmAci: number,
   aciInfo?: AciCostInfo,
+  costoKmHistory?: MileageRateHistoryEntry[],
 ): Promise<void> {
   const id = sanitizeId(vehicleId);
   try {
@@ -837,11 +875,42 @@ export async function updateVehicleAciDoc(
       cleanObject({
         costoKmAci: Math.max(0, Math.min(50, Number(costoKmAci) || 0)),
         aciInfo: sanitizeAciInfo(aciInfo),
+        costoKmHistory: sanitizeMileageRateHistory(costoKmHistory),
         updatedAt: serverTimestamp(),
       }),
     );
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `vehicles/${id}`);
+  }
+}
+
+export async function batchUpdateVehicleRatesDoc(
+  updates: Array<{
+    vehicleId: string;
+    costoKmAci: number;
+    aciInfo?: AciCostInfo;
+    costoKmHistory?: MileageRateHistoryEntry[];
+  }>,
+): Promise<void> {
+  try {
+    for (let i = 0; i < updates.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const u of updates.slice(i, i + 400)) {
+        const id = sanitizeId(u.vehicleId);
+        batch.update(
+          doc(db, 'vehicles', id),
+          cleanObject({
+            costoKmAci: Math.max(0, Math.min(50, Number(u.costoKmAci) || 0)),
+            aciInfo: sanitizeAciInfo(u.aciInfo),
+            costoKmHistory: sanitizeMileageRateHistory(u.costoKmHistory),
+            updatedAt: serverTimestamp(),
+          }),
+        );
+      }
+      await batch.commit();
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, 'vehicles/batch_rates');
   }
 }
 
@@ -1709,6 +1778,115 @@ export async function approveOrUpdateBookingStatusDoc(
     );
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `bookings/${id}`);
+  }
+}
+
+// Fines (Multe e rivalse)
+function serializeFine(f: FineRecord, isCreate: boolean): Record<string, unknown> {
+  const cleanUrl = (f.allegatoUrl || '').trim();
+  const safeAllegatoUrl =
+    cleanUrl && cleanUrl.length <= 500 && /^https?:\/\//.test(cleanUrl) ? cleanUrl : undefined;
+  const mediaList = f.allegatoRef ? sanitizeMediaRefs([f.allegatoRef]) : [];
+  const safeAudit = (Array.isArray(f.auditLog) && f.auditLog.length > 0
+    ? f.auditLog.slice(-30)
+    : [
+        {
+          data: new Date().toISOString(),
+          autore: 'sistema',
+          azione: 'Salvataggio',
+          dettaglio: `Verbale ${f.verbaleNumero}`,
+        },
+      ]
+  ).map((a) => ({
+    data: clip(a.data, 64) || new Date().toISOString(),
+    autore: clip(a.autore?.toLowerCase(), 160) || 'sistema',
+    azione: clip(a.azione, 80) || 'Modifica',
+    dettaglio: (a.dettaglio || '').trim().slice(0, 300),
+  }));
+
+  return cleanObject({
+    vehicleId: sanitizeId(f.vehicleId),
+    targa: clip(f.targa.toUpperCase(), 20) || 'ND',
+    dataOraInfrazione: clip(f.dataOraInfrazione, 32) || new Date().toISOString().slice(0, 16),
+    luogo: clip(f.luogo, 200),
+    descrizione: clip(f.descrizione, 600),
+    verbaleNumero: clip(f.verbaleNumero, 80) || 'ND',
+    importo: Math.round(Math.max(0, Math.min(50000, Number(f.importo) || 0)) * 100) / 100,
+    scadenzaNotificaRicorso: clip(f.scadenzaNotificaRicorso, 32) || new Date().toISOString().slice(0, 10),
+    statoNotifica: f.statoNotifica,
+    statoPagamento: f.statoPagamento,
+    statoRivalsa: f.statoRivalsa,
+    importoRivalsa:
+      f.importoRivalsa !== undefined && Number.isFinite(f.importoRivalsa)
+        ? Math.round(Math.max(0, Math.min(50000, Number(f.importoRivalsa))) * 100) / 100
+        : undefined,
+    driverId: f.driverId ? sanitizeId(f.driverId) : undefined,
+    driverNome: clip(f.driverNome, 140),
+    driverEmail: (f.driverEmail || '').trim().toLowerCase().slice(0, 160),
+    bookingId: f.bookingId ? sanitizeId(f.bookingId) : undefined,
+    handoverId: f.handoverId ? sanitizeId(f.handoverId) : undefined,
+    autoMatchedDriverId: f.autoMatchedDriverId ? sanitizeId(f.autoMatchedDriverId) : undefined,
+    autoMatchSource: f.autoMatchSource,
+    motivoCambioConducente: clip(f.motivoCambioConducente, 300),
+    allegatoRef: mediaList.length > 0 ? mediaList[0] : undefined,
+    allegatoNota: clip(f.allegatoNota, 200),
+    allegatoUrl: safeAllegatoUrl,
+    note: clip(f.note, 1000),
+    auditLog: safeAudit,
+    ...(isCreate ? { createdAt: serverTimestamp() } : {}),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function loadFinesForRole(
+  role: AccessRole,
+  userEmail?: string | null,
+): Promise<FineRecord[]> {
+  try {
+    const normalized = userEmail ? normalizeEmail(userEmail) : '';
+    const q =
+      role === 'admin' || role === 'gestione'
+        ? query(collection(db, 'fines'), limit(300))
+        : normalized
+          ? query(collection(db, 'fines'), where('driverEmail', '==', normalized), limit(100))
+          : null;
+    if (!q) return [];
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const raw = d.data();
+      return {
+        ...(raw as Omit<FineRecord, 'id' | 'createdAt' | 'updatedAt' | 'auditLog' | 'driverEmail'>),
+        id: d.id,
+        driverEmail: typeof raw.driverEmail === 'string' ? raw.driverEmail : '',
+        auditLog: Array.isArray(raw.auditLog) ? raw.auditLog : [],
+        createdAt: tsToString(raw.createdAt),
+        updatedAt: raw.updatedAt ? tsToString(raw.updatedAt) : undefined,
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function upsertFineDoc(fine: FineRecord, isCreate: boolean): Promise<void> {
+  const id = sanitizeId(fine.id);
+  try {
+    if (isCreate) {
+      await setDoc(doc(db, 'fines', id), serializeFine(fine, true));
+    } else {
+      await updateDoc(doc(db, 'fines', id), serializeFine(fine, false));
+    }
+  } catch (err) {
+    handleFirestoreError(err, isCreate ? OperationType.CREATE : OperationType.UPDATE, `fines/${id}`);
+  }
+}
+
+export async function deleteFineDoc(fineId: string): Promise<void> {
+  const id = sanitizeId(fineId);
+  try {
+    await deleteDoc(doc(db, 'fines', id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `fines/${id}`);
   }
 }
 
